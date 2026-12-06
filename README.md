@@ -48,11 +48,25 @@ imena nota za kromatski pitch).
 2. Raspakiraj i pokreni **`Mr Recko UZ-303.exe`** (64-bitni Windows 10/11; ništa se ne instalira).
    Ako se pojavi SmartScreen upozorenje („nepoznati izdavač”): *Više informacija → Svejedno pokreni*.
 3. U izborniku **Uređaj → Audio i MIDI postavke…** odaberi zvučnu karticu (izlaz, ulaz za samplanje) i MIDI ulaze.
-   Za što manje kašnjenje odaberi „Windows Audio” (WASAPI) i najmanji buffer koji radi bez pucketanja.
+   Za najmanje kašnjenje odaberi **ASIO** (ako tvoja zvučna kartica ima ASIO driver, ili npr. ASIO4ALL),
+   inače „Windows Audio” (WASAPI) s najmanjim bufferom koji radi bez pucketanja.
+
+### Sempliranje zvuka s računala
+
+**Uređaj → Ulaz za sempliranje** bira što dolazi na LINE IN / MIC ulaz uređaja:
+
+* **Ulaz zvučne kartice** – kao na originalu (linijski ulaz ili mikrofon)
+* **Zvuk s računala** – sve što svira na PC-u (preglednik, YouTube, player, DAW…). Snima se preko WASAPI
+  *process loopbacka* koji izostavlja samu aplikaciju, pa nema povratne veze. Treba Windows 10 verzije 2004 ili noviji.
+* **Zvučna kartica + zvuk s računala** – oboje zajedno
+
+Sempliranje ide uobičajeno: **REC** → pad → **REC** (početak) → **REC** ili pad (kraj); CTRL 3 tijekom čekanja
+mijenja ulaznu razinu, a EXT SOURCE pušta zvuk s računala kroz efekt. Zvuk s računala se pri sempliranju ne
+pušta ponovno na izlaz (ionako ga već čuješ).
 
 Izbornik:
 
-* **Uređaj** – audio/MIDI postavke, uvoz WAV/AIFF datoteka na padove trenutne banke, mapa memorijske kartice, POWER, izlaz
+* **Uređaj** – audio/MIDI postavke, ulaz za sempliranje (zvučna kartica / zvuk s računala), uvoz WAV/AIFF datoteka na padove trenutne banke, mapa memorijske kartice, POWER, izlaz
 * **Prikaz** – veličina prozora (50–150 %); prozor se može i razvlačiti mišem
 * **Pomoć** – kratke upute
 
@@ -100,7 +114,11 @@ Na Windowsu treba Visual Studio 2022 (ili noviji) s „Desktop development with 
 S lokalnim JUCE-om: `-DJUCE_DIR=/putanja/do/JUCE`. Na Linuxu treba uobičajene JUCE pakete
 (`libasound2-dev libx11-dev libxi-dev libxrandr-dev libxinerama-dev libxcursor-dev libfreetype-dev libfontconfig1-dev`).
 
-Isti postupak automatski izvodi `.github/workflows/windows.yml` na svakom pushu.
+ASIO: preuzmi Steinbergov ASIO SDK (https://www.steinberg.net/asiosdk) i dodaj
+`-DUZ_ASIO_SDK_DIR=C:/putanja/do/ASIOSDK` (mapa u kojoj je `common/iasiodrv.h`). Bez toga aplikacija radi s
+WASAPI/DirectSound. ASIO je zaštitni znak tvrtke Steinberg Media Technologies GmbH; SDK se ne nalazi u repozitoriju.
+
+Isti postupak (uključujući preuzimanje ASIO SDK-a) automatski izvodi `.github/workflows/windows.yml` na svakom pushu.
 
 Test enginea bez sučelja (samplanje, svi efekti, sekvencer, MIDI, spremanje stanja, uvoz WAV-a):
 
