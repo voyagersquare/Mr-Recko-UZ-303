@@ -1,6 +1,6 @@
 # Mr. Recko UZ-303
 
-Emulacija sampler/efekt jedinice iz 2001. (Dr. Sample serija, „303”) kao **VST3 / AU plugin i samostalna aplikacija**.
+Emulacija sampler/efekt jedinice iz 2001. (Dr. Sample serija, „303”) kao **samostalna Windows aplikacija** (jedan `.exe`, bez instalacije; gradi se i na macOS-u i Linuxu).
 Sučelje je fotorealistični render uređaja napravljen u **Blenderu**, a sav tisak na panelu (natpisi, linije, logotipi)
 generiran je kao vektorska grafika i rasteriziran **Inkscapeom**. Izgled odgovara originalu u svemu osim imena:
 marka je **RECKO**, model **UZ-303**, a uređaj se zove **Mr.Recko**.
@@ -30,7 +30,7 @@ marka je **RECKO**, model **UZ-303**, a uređaj se zove **Mr.Recko**.
 | MARK (označavanje početka uživo) | ✔ |
 | pattern sekvencer: snimanje u realnom vremenu, do 99 taktova, ~7500 nota, kvantizacija, TAP TEMPO | ✔ (96 PPQ) |
 | ulazni/izlazni limiter („pumpanje”) | ✔ kompresor + meki limiter na izlazu |
-| LINE IN / MIC / LINE OUT / PHONES / MIDI IN | ✔ ulaz plugina = Line In, MIDI note → padovi, tempo hosta umjesto MIDI clocka |
+| LINE IN / MIC / LINE OUT / PHONES / MIDI IN | ✔ ulaz zvučne kartice = LINE IN/MIC, svi MIDI ulazi = MIDI IN (note → padovi, MIDI clock → tempo i start/stop patterna) |
 | kombinacije tipki pri uključivanju (inicijalizacija, protect, MIDI kanal, sync) | ✔ |
 
 ### Popis efekata
@@ -40,6 +40,24 @@ marka je **RECKO**, model **UZ-303**, a uređaj se zove **Mr.Recko**.
 17 Slicer, 18 Ring Modulator, 19 Chromatic Pitch Shifter, 20 Voice Transformer, 21 Center Canceler.
 Nazivi parametara na zaslonu prate priručnik (npr. `t32…t1` za vrijeme delaya, `P01–P16` za slicer uzorke,
 imena nota za kromatski pitch).
+
+## Preuzimanje i pokretanje (Windows)
+
+1. Na GitHubu otvori **Actions → Windows build**, zadnje uspješno pokretanje, i preuzmi artefakt
+   **Mr-Recko-UZ-303-Windows-x64** (ZIP).
+2. Raspakiraj i pokreni **`Mr Recko UZ-303.exe`** (64-bitni Windows 10/11; ništa se ne instalira).
+   Ako se pojavi SmartScreen upozorenje („nepoznati izdavač”): *Više informacija → Svejedno pokreni*.
+3. U izborniku **Uređaj → Audio i MIDI postavke…** odaberi zvučnu karticu (izlaz, ulaz za samplanje) i MIDI ulaze.
+   Za što manje kašnjenje odaberi „Windows Audio” (WASAPI) i najmanji buffer koji radi bez pucketanja.
+
+Izbornik:
+
+* **Uređaj** – audio/MIDI postavke, uvoz WAV/AIFF datoteka na padove trenutne banke, mapa memorijske kartice, POWER, izlaz
+* **Prikaz** – veličina prozora (50–150 %); prozor se može i razvlačiti mišem
+* **Pomoć** – kratke upute
+
+> Ulaz zvučne kartice se, kao na originalu, čuje na izlazu. Ako koristiš ugrađeni mikrofon i zvučnike laptopa,
+> stišaj VOLUME ili koristi slušalice da ne nastane povratna veza.
 
 ## Rukovanje
 
@@ -58,7 +76,8 @@ imena nota za kromatski pitch).
 **Tipkovnica:** `1`–`8` padovi, `H` HOLD, `E` EXT SOURCE, `Esc` CANCEL.
 
 **Kartica:** banke C i D se spremaju u `Dokumenti/Mr Recko UZ-303/SmartMedia` (WAV + pattern datoteke).
-Banke A/B (interna memorija) i postavke spremaju se u stanje projekta u DAW-u.
+Banke A/B (interna memorija), postavke zvučne kartice i veličina prozora spremaju se automatski pri izlasku
+(Windows: `%APPDATA%\Mr Recko UZ-303`).
 
 **Tvornički sadržaj:** banka A ima sintetizirane bubnjeve i loop, pattern A1 je demo na 90 BPM
 (`PATTERN SELECT` → pad 1).
@@ -75,9 +94,13 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release -j
 ```
 
-S lokalnim JUCE-om: `-DJUCE_DIR=/putanja/do/JUCE`. Rezultati su u `build/MrReckoUZ303_artefacts/Release/`
-(`VST3/`, `Standalone/`, na macOS-u i `AU/`). Na Linuxu treba uobičajene JUCE pakete
-(`libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libfreetype-dev libfontconfig1-dev`).
+Na Windowsu treba Visual Studio 2022 (ili noviji) s „Desktop development with C++”; naredbe se pokreću u
+*Developer PowerShellu*. Aplikacija je u `build/MrReckoUZ303_artefacts/Release/Mr Recko UZ-303.exe`
+(C++ runtime je statički povezan, pa .exe radi i na računalu bez Visual Studija).
+S lokalnim JUCE-om: `-DJUCE_DIR=/putanja/do/JUCE`. Na Linuxu treba uobičajene JUCE pakete
+(`libasound2-dev libx11-dev libxi-dev libxrandr-dev libxinerama-dev libxcursor-dev libfreetype-dev libfontconfig1-dev`).
+
+Isti postupak automatski izvodi `.github/workflows/windows.yml` na svakom pushu.
 
 Test enginea bez sučelja (samplanje, svi efekti, sekvencer, MIDI, spremanje stanja, uvoz WAV-a):
 
@@ -96,7 +119,7 @@ pikselima panela 772 × 1124; 1 px ≈ 0,22 mm).
    gumene tipke i padove s emisijom za LED, potenciometre, zaslon i kućište, te renderira **Cycles**om
    (ortografska kamera nagnuta 16°, OIDN denoiser):
    * `Resources/panel_off.png` – sve ugašeno
-   * `Resources/panel_on.png` – sve LED upaljene (plugin iz njega izrezuje upaljene tipke)
+   * `Resources/panel_on.png` – sve LED upaljene (aplikacija iz njega izrezuje upaljene tipke)
    * `Resources/knob_strip.png` – 101 sličica potenciometra (−150° … +150°)
    * `Resources/layout.json` – projicirane koordinate tipki iz 3D scene, za klikove
 
@@ -116,8 +139,9 @@ python3 art/blender_build.py
 Source/Engine/Device.*        stroj stanja uređaja, glasovi, samplanje, sekvencer, MIDI, kartica
 Source/Engine/Effects.*       26 efekata + formatiranje vrijednosti za zaslon
 Source/Engine/FactoryContent.* tvornički uzorci i demo pattern
-Source/PluginProcessor.*      JUCE AudioProcessor (stereo Line In → Line Out, MIDI in)
-Source/PluginEditor.*         panel: renderi + živi LED-ovi, zaslon, potenciometri
+Source/App/Main.cpp           aplikacija i prozor
+Source/App/MainComponent.*    zvučna kartica, MIDI (note + clock), izbornik, spremanje stanja
+Source/UI/PanelComponent.*    panel: renderi + živi LED-ovi, zaslon, potenciometri
 Source/UI/SevenSegment.*      3-znamenkasti crveni LED zaslon
 Tests/EngineTest.cpp          headless test
 art/                          Inkscape + Blender pipeline

@@ -1,34 +1,28 @@
-#include "PluginEditor.h"
+#include "PanelComponent.h"
 
 #include <BinaryData.h>
 
-#include "UI/SevenSegment.h"
+#include "SevenSegment.h"
 
 using namespace uz;
 
-UZ303Editor::UZ303Editor (UZ303Processor& p) : AudioProcessorEditor (&p), proc (p), dev (p.getDevice())
+PanelComponent::PanelComponent (Device& d) : dev (d)
 {
     loadAssets();
     shownFrame.fill (-1);
-
-    setResizable (true, true);
-    if (auto* c = getConstrainer())
-    {
-        c->setFixedAspectRatio (panelW / panelH);
-        c->setSizeLimits ((int) (panelW * 0.45f), (int) (panelH * 0.45f), (int) (panelW * 1.5f), (int) (panelH * 1.5f));
-    }
-    setSize ((int) std::round (panelW * proc.uiScale), (int) std::round (panelH * proc.uiScale));
+    setSize ((int) panelW, (int) panelH);
     setWantsKeyboardFocus (true);
+    setOpaque (true);
     startTimerHz (40);
 }
 
-UZ303Editor::~UZ303Editor()
+PanelComponent::~PanelComponent()
 {
     for (int i = 0; i < kNumBtns; ++i)
         if (latched[(size_t) i]) dev.release ((Btn) i);
 }
 
-void UZ303Editor::loadAssets()
+void PanelComponent::loadAssets()
 {
     imgOff = juce::ImageCache::getFromMemory (BinaryData::panel_off_png, BinaryData::panel_off_pngSize);
     imgOn = juce::ImageCache::getFromMemory (BinaryData::panel_on_png, BinaryData::panel_on_pngSize);
@@ -79,13 +73,13 @@ void UZ303Editor::loadAssets()
     peakR = (float) pl[2];
 }
 
-void UZ303Editor::resized()
+void PanelComponent::resized()
 {
-    proc.uiScale = scale();
+    repaint();
 }
 
 // =========================================================================
-bool UZ303Editor::ledVisible (Led l, juce::uint32 now) const
+bool PanelComponent::ledVisible (Led l, juce::uint32 now) const
 {
     switch (l)
     {
@@ -99,7 +93,7 @@ bool UZ303Editor::ledVisible (Led l, juce::uint32 now) const
     return false;
 }
 
-void UZ303Editor::drawKey (juce::Graphics& g, const KeyInfo& k, bool lit, bool down)
+void PanelComponent::drawKey (juce::Graphics& g, const KeyInfo& k, bool lit, bool down)
 {
     auto& src = lit ? imgOn : imgOff;
     auto r = k.rect.expanded (2.0f);
@@ -124,7 +118,7 @@ void UZ303Editor::drawKey (juce::Graphics& g, const KeyInfo& k, bool lit, bool d
                  r.getX() * imgScale, r.getY() * imgScale, r.getWidth() * imgScale, r.getHeight() * imgScale);
 }
 
-void UZ303Editor::drawKnob (juce::Graphics& g, const KnobInfo& k)
+void PanelComponent::drawKnob (juce::Graphics& g, const KnobInfo& k)
 {
     if (! imgKnob.isValid()) return;
     const float v = dev.getKnob (k.knob);
@@ -135,7 +129,7 @@ void UZ303Editor::drawKnob (juce::Graphics& g, const KnobInfo& k)
     g.drawImage (imgKnob, dst.getX(), dst.getY(), dst.getWidth(), dst.getHeight(), sx, sy, cellPx, cellPx);
 }
 
-void UZ303Editor::drawDisplay (juce::Graphics& g)
+void PanelComponent::drawDisplay (juce::Graphics& g)
 {
     const auto d = dev.getDisplay();
     const auto now = juce::Time::getMillisecondCounter();
@@ -161,7 +155,7 @@ void UZ303Editor::drawDisplay (juce::Graphics& g)
     }
 }
 
-void UZ303Editor::paint (juce::Graphics& g)
+void PanelComponent::paint (juce::Graphics& g)
 {
     g.fillAll (juce::Colour (0xff17171a));
     g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
@@ -185,7 +179,7 @@ void UZ303Editor::paint (juce::Graphics& g)
 }
 
 // =========================================================================
-void UZ303Editor::timerCallback()
+void PanelComponent::timerCallback()
 {
     const auto now = juce::Time::getMillisecondCounter();
     for (auto& k : keys)
@@ -227,24 +221,24 @@ void UZ303Editor::timerCallback()
 }
 
 // =========================================================================
-int UZ303Editor::knobAt (juce::Point<float> p) const
+int PanelComponent::knobAt (juce::Point<float> p) const
 {
     for (auto& k : knobs)
         if (p.getDistanceFrom (k.centre + juce::Point<float> (0, -6)) < k.radius * 1.05f) return k.knob;
     return -1;
 }
 
-const UZ303Editor::KeyInfo* UZ303Editor::keyAt (juce::Point<float> p) const
+const PanelComponent::KeyInfo* PanelComponent::keyAt (juce::Point<float> p) const
 {
     for (auto& k : keys)
         if (k.rect.expanded (1.5f).contains (p)) return &k;
     return nullptr;
 }
 
-void UZ303Editor::pressKey (Btn b) { dev.press (b); }
-void UZ303Editor::releaseKey (Btn b) { dev.release (b); }
+void PanelComponent::pressKey (Btn b) { dev.press (b); }
+void PanelComponent::releaseKey (Btn b) { dev.release (b); }
 
-void UZ303Editor::mouseDown (const juce::MouseEvent& e)
+void PanelComponent::mouseDown (const juce::MouseEvent& e)
 {
     grabKeyboardFocus();
     const auto p = e.position / scale();
@@ -282,7 +276,7 @@ void UZ303Editor::mouseDown (const juce::MouseEvent& e)
     }
 }
 
-void UZ303Editor::mouseDrag (const juce::MouseEvent& e)
+void PanelComponent::mouseDrag (const juce::MouseEvent& e)
 {
     if (dragKnob >= 0)
     {
@@ -293,7 +287,7 @@ void UZ303Editor::mouseDrag (const juce::MouseEvent& e)
     }
 }
 
-void UZ303Editor::mouseUp (const juce::MouseEvent& e)
+void PanelComponent::mouseUp (const juce::MouseEvent& e)
 {
     dragKnob = -1;
     auto it = mouseKeys.find (e.source.getIndex());
@@ -304,18 +298,18 @@ void UZ303Editor::mouseUp (const juce::MouseEvent& e)
     }
 }
 
-void UZ303Editor::mouseDoubleClick (const juce::MouseEvent& e)
+void PanelComponent::mouseDoubleClick (const juce::MouseEvent& e)
 {
     if (int k = knobAt (e.position / scale()); k >= 0) dev.setKnob (k, 0.5f);
 }
 
-void UZ303Editor::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+void PanelComponent::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
     if (int k = knobAt (e.position / scale()); k >= 0)
         dev.setKnob (k, juce::jlimit (0.0f, 1.0f, dev.getKnob (k) + w.deltaY * 0.12f));
 }
 
-void UZ303Editor::mouseMove (const juce::MouseEvent& e)
+void PanelComponent::mouseMove (const juce::MouseEvent& e)
 {
     const auto p = e.position / scale();
     if (knobAt (p) >= 0) setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
@@ -335,7 +329,7 @@ static Btn keyForCode (int code)
     }
 }
 
-bool UZ303Editor::keyPressed (const juce::KeyPress& k)
+bool PanelComponent::keyPressed (const juce::KeyPress& k)
 {
     if (k == juce::KeyPress::escapeKey)
     {
@@ -346,7 +340,7 @@ bool UZ303Editor::keyPressed (const juce::KeyPress& k)
     return keyForCode (k.getKeyCode()) != Btn::Count;
 }
 
-bool UZ303Editor::keyStateChanged (bool)
+bool PanelComponent::keyStateChanged (bool)
 {
     bool used = false;
     for (int code : { '1', '2', '3', '4', '5', '6', '7', '8', 'H', 'E' })
@@ -361,7 +355,7 @@ bool UZ303Editor::keyStateChanged (bool)
 }
 
 // =========================================================================
-bool UZ303Editor::isInterestedInFileDrag (const juce::StringArray& files)
+bool PanelComponent::isInterestedInFileDrag (const juce::StringArray& files)
 {
     for (auto& f : files)
         if (f.endsWithIgnoreCase (".wav") || f.endsWithIgnoreCase (".aif") || f.endsWithIgnoreCase (".aiff")
@@ -370,7 +364,7 @@ bool UZ303Editor::isInterestedInFileDrag (const juce::StringArray& files)
     return false;
 }
 
-void UZ303Editor::filesDropped (const juce::StringArray& files, int x, int y)
+void PanelComponent::filesDropped (const juce::StringArray& files, int x, int y)
 {
     auto* key = keyAt (juce::Point<float> ((float) x, (float) y) / scale());
     int pad = 0;

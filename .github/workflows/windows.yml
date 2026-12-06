@@ -1,0 +1,35 @@
+name: Windows build
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -B build -A x64 -DUZ_BUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Engine test
+        run: '& "build/UZ303EngineTest_artefacts/Release/UZ303EngineTest.exe"'
+        shell: pwsh
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item "build/MrReckoUZ303_artefacts/Release/Mr Recko UZ-303.exe" dist/
+          Copy-Item README.md dist/
+          Get-ChildItem dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mr-Recko-UZ-303-Windows-x64
+          path: dist
+          if-no-files-found: error

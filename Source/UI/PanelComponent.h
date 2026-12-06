@@ -1,10 +1,9 @@
 #pragma once
-#include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <map>
 
-#include "PluginProcessor.h"
+#include "Engine/Device.h"
 
 // The front panel: Blender renders (panel_off / panel_on / knob_strip) composited
 // live.  Lit keys are cropped from the "all LEDs on" render, knobs come from the
@@ -16,13 +15,17 @@
 //         Click "POWER ON" on the housing to switch the unit off/on.
 //         Drop WAV/AIFF files on a pad to import them into the current bank.
 // Keys:   1-8 pads, H hold, E ext source, Esc cancel.
-class UZ303Editor : public juce::AudioProcessorEditor,
-                    public juce::FileDragAndDropTarget,
-                    private juce::Timer
+class PanelComponent : public juce::Component,
+                       public juce::FileDragAndDropTarget,
+                       private juce::Timer
 {
 public:
-    explicit UZ303Editor (UZ303Processor&);
-    ~UZ303Editor() override;
+    explicit PanelComponent (uz::Device&);
+    ~PanelComponent() override;
+
+    // size of the panel artwork in panel pixels (scale 1.0)
+    float getPanelWidth() const { return panelW; }
+    float getPanelHeight() const { return panelH; }
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -69,7 +72,6 @@ private:
     void drawDisplay (juce::Graphics& g);
     void drawKnob (juce::Graphics& g, const KnobInfo& k);
 
-    UZ303Processor& proc;
     uz::Device& dev;
 
     juce::Image imgOff, imgOn, imgKnob;
@@ -98,7 +100,5 @@ private:
     juce::Point<float> dragStart;
     std::map<int, uz::Btn> keyboardDown;
 
-    std::unique_ptr<juce::ComponentBoundsConstrainer> constrainer;
-
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (UZ303Editor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PanelComponent)
 };

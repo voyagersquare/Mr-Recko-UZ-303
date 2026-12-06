@@ -1,0 +1,365 @@
+#include "MainComponent.h"
+
+using namespace uz;
+
+namespace
+{
+enum MenuIds
+{
+    idAudioSettings = 1,
+    idImport,
+    idCardFolder,
+    idOpenCard,
+    idPower,
+    idQuit,
+    idScaleBase = 100,
+    idHelp = 200,
+    idAbout
+};
+
+const float scales[] = { 0.5f, 0.65f, 0.8f, 1.0f, 1.25f, 1.5f };
+} // namespace
+
+MainComponent::MainComponent()
+{
+    addAndMakeVisible (panel);
+
+#if JUCE_MAC
+    juce::MenuBarModel::setMacMainMenu (this);
+#else
+    menuBar = std::make_unique<juce::MenuBarComponent> (this);
+    addAndMakeVisible (*menuBar);
+#endif
+
+    // ---- restore memory + settings --------------------------------------------
+    std::unique_ptr<juce::XmlElement> audioState;
+    {
+        auto mem = stateDir().getChildFile ("internal-memory.uz303");
+        if (mem.existsAsFile())
+        {
+            juce::FileInputStream in (mem);
+            if (in.openedOk())
+            {
+                auto t = juce::ValueTree::readFromStream (in);
+                if (t.isValid()) device.loadInternal (t);
+            }
+        }
+        if (auto xml = juce::XmlDocument::parse (stateDir().getChildFile ("settings.xml")))
+        {
+            panelScale = (float) xml->getDoubleAttribute ("scale", panelScale);
+            if (auto* a = xml->getChildByName ("DEVICESETUP")) audioState = std::make_unique<juce::XmlElement> (*a);
+            for (auto* m : xml->getChildWithTagNameIterator ("KNOWNMIDI"))
+                openedMidiInputs.add (m->getStringAttribute ("id"));
+        }
+    }
+
+    // ---- audio + MIDI ---------------------------------------------------------------
+    auto err = deviceManager.initialise (2, 2, audioState.get(), true);
+    if (err.isNotEmpty() && audioState != nullptr)
+        deviceManager.initialise (2, 2, nullptr, true);
+    deviceManager.addAudioCallback (this);
+    deviceManager.addMidiInputDeviceCallback ({}, this);
+    deviceManager.addChangeListener (this);
+    enableAllMidiInputs();
+    startTimer (2000); // hot-plugged MIDI ports
+
+    setSize (sizeForScale (panelScale).x, sizeForScale (panelScale).y);
+}
+
+MainComponent::~MainComponent()
+{
+    saveState();
+    deviceManager.removeChangeListener (this);
+    deviceManager.removeMidiInputDeviceCallback ({}, this);
+    deviceManager.removeAudioCallback (this);
+    deviceManager.closeAudioDevice();
+#if JUCE_MAC
+    juce::MenuBarModel::setMacMainMenu (nullptr);
+#endif
+}
+
+juce::File MainComponent::stateDir() const
+{
+    auto d = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Mr Recko UZ-303");
+    d.createDirectory();
+    return d;
+}
+
+void MainComponent::saveState()
+{
+    {
+        auto t = device.saveInternal();
+        juce::TemporaryFile tmp (stateDir().getChildFile ("internal-memory.uz303"));
+        {
+            juce::FileOutputStream out (tmp.getFile());
+            if (out.openedOk()) t.writeToStream (out);
+        }
+        tmp.overwriteTargetFileWithTemporary();
+    }
+    juce::XmlElement xml ("UZ303SETTINGS");
+    xml.setAttribute ("scale", (double) panelScale);
+    if (auto a = deviceManager.createStateXml()) xml.addChildElement (a.release());
+    for (auto& id : openedMidiInputs) xml.createNewChildElement ("KNOWNMIDI")->setAttribute ("id", id);
+    xml.writeTo (stateDir().getChildFile ("settings.xml"));
+}
+
+// =========================================================================
+juce::Point<int> MainComponent::sizeForScale (float s) const
+{
+    return { juce::roundToInt (panel.getPanelWidth() * s),
+             juce::roundToInt (panel.getPanelHeight() * s) + (menuBar ? menuHeight : 0) };
+}
+
+void MainComponent::setPanelScale (float s)
+{
+    panelScale = s;
+    auto sz = sizeForScale (s);
+    setSize (sz.x, sz.y);
+}
+
+void MainComponent::paint (juce::Graphics& g)
+{
+    g.fillAll (juce::Colour (0xff17171a));
+}
+
+void MainComponent::resized()
+{
+    auto area = getLocalBounds();
+    if (menuBar) menuBar->setBounds (area.removeFromTop (menuHeight));
+    const float s = std::min ((float) area.getWidth() / panel.getPanelWidth(), (float) area.getHeight() / panel.getPanelHeight());
+    if (s <= 0) return;
+    panelScale = s;
+    panel.setBounds (juce::Rectangle<int> (juce::roundToInt (panel.getPanelWidth() * s), juce::roundToInt (panel.getPanelHeight() * s))
+                         .withCentre (area.getCentre()));
+}
+
+// =========================================================================
+void MainComponent::audioDeviceAboutToStart (juce::AudioIODevice* d)
+{
+    const double sr = d->getCurrentSampleRate();
+    const int bs = d->getCurrentBufferSizeSamples();
+    work.setSize (2, std::max (bs, 2048));
+    midiBlock.ensureSize (4096);
+    midiCollector.reset (sr);
+    device.prepare (sr, bs);
+}
+
+void MainComponent::audioDeviceStopped() {}
+
+void MainComponent::audioDeviceIOCallbackWithContext (const float* const* in, int numIn, float* const* out, int numOut,
+                                                      int numSamples, const juce::AudioIODeviceCallbackContext&)
+{
+    if (numSamples > work.getNumSamples()) work.setSize (2, numSamples, false, false, true);
+    juce::AudioBuffer<float> buf (work.getArrayOfWritePointers(), 2, numSamples);
+
+    // LINE IN / MIC: mono input feeds both channels
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        const float* src = nullptr;
+        if (numIn > 0) src = in[std::min (ch, numIn - 1)];
+        if (src != nullptr) buf.copyFrom (ch, 0, src, numSamples);
+        else buf.clear (ch, 0, numSamples);
+    }
+
+    midiBlock.clear();
+    midiCollector.removeNextBlockOfMessages (midiBlock, numSamples);
+
+    bool running = clockRunning.load();
+    if (running && juce::Time::getMillisecondCounterHiRes() - lastClockMs.load() > 1000.0) running = false; // cable pulled
+    device.processBlock (buf, midiBlock, running, running ? clockBpm.load() : 0.0, clockPpq.load());
+
+    for (int ch = 0; ch < numOut; ++ch)
+        if (out[ch] != nullptr)
+            juce::FloatVectorOperations::copy (out[ch], buf.getReadPointer (std::min (ch, 1)), numSamples);
+}
+
+void MainComponent::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& m)
+{
+    if (m.isMidiClock())
+    {
+        const juce::ScopedLock sl (clockLock);
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        const double last = lastClockMs.exchange (now);
+        const double dt = now - last;
+        if (dt > 0.5 && dt < 250.0)
+        {
+            clockIntervalAvg = clockIntervalAvg <= 0 ? dt : clockIntervalAvg * 0.92 + dt * 0.08;
+            clockBpm = juce::jlimit (20.0, 300.0, 60000.0 / (clockIntervalAvg * 24.0));
+        }
+        if (clockRunning.load())
+        {
+            clockTicks += 1.0;
+            clockPpq = clockTicks / 24.0;
+        }
+        return;
+    }
+    if (m.isMidiStart())
+    {
+        const juce::ScopedLock sl (clockLock);
+        clockTicks = 0;
+        clockPpq = 0.0;
+        lastClockMs = juce::Time::getMillisecondCounterHiRes();
+        clockRunning = true;
+        return;
+    }
+    if (m.isMidiContinue()) { lastClockMs = juce::Time::getMillisecondCounterHiRes(); clockRunning = true; return; }
+    if (m.isMidiStop()) { clockRunning = false; return; }
+    if (m.isSongPositionPointer())
+    {
+        const juce::ScopedLock sl (clockLock);
+        clockTicks = m.getSongPositionPointerMidiBeat() * 6.0;
+        clockPpq = clockTicks / 24.0;
+        return;
+    }
+    if (m.isActiveSense() || m.isSysEx()) return;
+    midiCollector.addMessageToQueue (m);
+}
+
+void MainComponent::changeListenerCallback (juce::ChangeBroadcaster*) {}
+
+void MainComponent::enableAllMidiInputs()
+{
+    for (auto& d : juce::MidiInput::getAvailableDevices())
+    {
+        if (openedMidiInputs.contains (d.identifier)) continue; // user decides in the settings
+        openedMidiInputs.add (d.identifier);
+        deviceManager.setMidiInputDeviceEnabled (d.identifier, true);
+    }
+}
+
+void MainComponent::timerCallback() { enableAllMidiInputs(); }
+
+// =========================================================================
+juce::StringArray MainComponent::getMenuBarNames()
+{
+    return { juce::String::fromUTF8 ("Uređaj"), "Prikaz", juce::String::fromUTF8 ("Pomoć") };
+}
+
+juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
+{
+    juce::PopupMenu m;
+    if (index == 0)
+    {
+        m.addItem (idAudioSettings, juce::String::fromUTF8 ("Audio i MIDI postavke..."));
+        m.addSeparator();
+        m.addItem (idImport, juce::String::fromUTF8 ("Uvezi zvukove (WAV/AIFF) u trenutnu banku..."));
+        m.addItem (idCardFolder, juce::String::fromUTF8 ("Mapa memorijske kartice..."));
+        m.addItem (idOpenCard, juce::String::fromUTF8 ("Otvori mapu kartice"));
+        m.addSeparator();
+        m.addItem (idPower, "POWER (uklj. / isklj.)", true, device.isPowered());
+#if ! JUCE_MAC
+        m.addSeparator();
+        m.addItem (idQuit, "Izlaz");
+#endif
+    }
+    else if (index == 1)
+    {
+        for (int i = 0; i < (int) std::size (scales); ++i)
+            m.addItem (idScaleBase + i, juce::String (juce::roundToInt (scales[i] * 100)) + " %", true,
+                       std::abs (panelScale - scales[i]) < 0.02f);
+    }
+    else
+    {
+        m.addItem (idHelp, "Upute za rukovanje");
+        m.addItem (idAbout, "O programu");
+    }
+    return m;
+}
+
+void MainComponent::menuItemSelected (int id, int)
+{
+    if (id >= idScaleBase && id < idScaleBase + (int) std::size (scales))
+    {
+        auto s = scales[id - idScaleBase];
+        if (auto* area = juce::Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds()))
+            s = std::min (s, (float) (area->userArea.getHeight() - 60 - (menuBar ? menuHeight : 0)) / panel.getPanelHeight());
+        setPanelScale (s);
+        return;
+    }
+    switch (id)
+    {
+        case idAudioSettings: showAudioSettings(); break;
+        case idImport: importFiles(); break;
+        case idCardFolder: chooseCardFolder(); break;
+        case idOpenCard:
+        {
+            auto f = device.getCardFolder();
+            f.createDirectory();
+            f.startAsProcess();
+            break;
+        }
+        case idPower: device.togglePower(); break;
+        case idQuit: juce::JUCEApplication::getInstance()->systemRequestedQuit(); break;
+        case idHelp: showHelp(); break;
+        case idAbout:
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Mr. Recko UZ-303",
+                juce::String::fromUTF8 ("Emulacija sampler/efekt jedinice iz 2001.\n"
+                                        "Verzija 1.0\n\n"
+                                        "Interna memorija i postavke spremaju se automatski pri izlasku u:\n")
+                    + stateDir().getFullPathName());
+            break;
+        default: break;
+    }
+}
+
+void MainComponent::showAudioSettings()
+{
+    auto* sel = new juce::AudioDeviceSelectorComponent (deviceManager, 0, 2, 0, 2, true, false, true, false);
+    sel->setSize (520, 460);
+    juce::DialogWindow::LaunchOptions o;
+    o.content.setOwned (sel);
+    o.dialogTitle = juce::String::fromUTF8 ("Audio i MIDI postavke");
+    o.dialogBackgroundColour = juce::Colour (0xff2a2a2e);
+    o.escapeKeyTriggersCloseButton = true;
+    o.useNativeTitleBar = true;
+    o.resizable = false;
+    o.launchAsync();
+}
+
+void MainComponent::chooseCardFolder()
+{
+    chooser = std::make_unique<juce::FileChooser> (juce::String::fromUTF8 ("Mapa memorijske kartice (banke C i D)"),
+                                                   device.getCardFolder());
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                          [this] (const juce::FileChooser& fc) {
+                              auto f = fc.getResult();
+                              if (f.isDirectory()) device.setCardFolder (f);
+                          });
+}
+
+void MainComponent::importFiles()
+{
+    chooser = std::make_unique<juce::FileChooser> (juce::String::fromUTF8 ("Uvezi zvukove na padove 1-8 trenutne banke"),
+                                                   juce::File::getSpecialLocation (juce::File::userMusicDirectory),
+                                                   "*.wav;*.aif;*.aiff;*.flac");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
+                              | juce::FileBrowserComponent::canSelectMultipleItems,
+                          [this] (const juce::FileChooser& fc) {
+                              int pad = 0;
+                              const int bank = device.getSampleBank();
+                              for (auto& f : fc.getResults())
+                              {
+                                  if (pad > 7) break;
+                                  if (device.importAudioFile (f, bank, pad)) ++pad;
+                              }
+                          });
+}
+
+void MainComponent::showHelp()
+{
+    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::NoIcon, "Upute za rukovanje",
+        juce::String::fromUTF8 (
+            "MIŠ\n"
+            "  Lijevi klik: pritisak tipke (drži se dok držiš tipku miša).\n"
+            "  Desni klik ili Ctrl + klik: tipka ostaje pritisnuta (zaključana),\n"
+            "    ponovni klik je otpušta. Tako se rade kombinacije, npr.\n"
+            "    REMAIN + pad (efekt na padu), CANCEL + REC, MFX + CTRL 3.\n"
+            "  Gumbi: povuci gore/dolje, kotačić, Shift = fino, dvoklik = sredina.\n"
+            "  Klik na natpis POWER ON na kućištu: uključi/isključi.\n"
+            "  Povuci WAV/AIFF datoteke na pad: uvoz u trenutnu banku.\n\n"
+            "TIPKOVNICA\n"
+            "  1-8 padovi, H = HOLD, E = EXT SOURCE, Esc = CANCEL\n\n"
+            "MIDI\n"
+            "  Note 36-67 (kanal 1) sviraju padove, MIDI clock upravlja\n"
+            "  tempom i pokreće pattern (TIME/BPM pri uključivanju: Aut/tMp/oFF)."));
+}
