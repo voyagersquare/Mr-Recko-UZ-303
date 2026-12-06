@@ -130,6 +130,7 @@ public:
     juce::File getCardFolder() const { return cardFolder; }
     void loadFactoryContent();
     int getSampleBank() const { return sampleBankUi.load(); }
+    int getPatternBars (int slot) const;   // 0 = empty pattern
     // false: the dry input is not monitored on the output while sampling (used when the
     // input is the computer's own audio, which the user already hears)
     void setInputMonitor (bool on) { inputMonitor.store (on); }

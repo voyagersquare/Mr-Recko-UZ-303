@@ -975,12 +975,22 @@ void Device::padPress (int pad)
             return;
         case Mode::PatRecStandby:
         case Mode::PatRecArmed:
+        {
+            // LENGTH / QUANTIZE may already have been set while waiting for the pad:
+            // a new (empty) pattern keeps those settings, an existing one keeps its own length
+            const int keepBars = recWork.bars, keepQuant = recWork.quantize;
             recPattern = pslot;
             recWork = patterns[(size_t) pslot];
-            if (! recWork.used) { recWork = Pattern(); recWork.bars = 1; }
+            if (! recWork.used)
+            {
+                recWork = Pattern();
+                recWork.bars = keepBars;
+                recWork.quantize = keepQuant;
+            }
             for (auto& e : recWork.events) e.pass = -1;
             mode = Mode::PatRecArmed;
             return;
+        }
         case Mode::PatCountIn:
         case Mode::PatRecording:
             if (erasing)
@@ -2456,6 +2466,13 @@ void Device::loadInternal (const juce::ValueTree& root)
 
 // ---- SmartMedia emulation: banks C/D + backup area live in a folder ----------
 juce::File Device::cardDir() const { return cardFolder; }
+
+int Device::getPatternBars (int slot) const
+{
+    const juce::ScopedLock sl (lock);
+    const auto& p = patterns[(size_t) juce::jlimit (0, kNumSlots - 1, slot)];
+    return p.used ? p.bars : 0;
+}
 
 void Device::setCardFolder (const juce::File& f)
 {

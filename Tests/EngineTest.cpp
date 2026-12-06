@@ -177,13 +177,46 @@ int main()
     r.tap (Btn::PatternSelect);
     r.run (0.5);
 
+    // ---- pattern recording keeps the LENGTH that was set ------------------------------
+    // order 1: LENGTH set while waiting (before the pad), order 2: pad first, then LENGTH
+    for (int order = 0; order < 2; ++order)
+    {
+        const Btn dest = order == 0 ? Btn::Pad2 : Btn::Pad3;
+        const int slot = order == 0 ? 1 : 2;
+        r.tap (Btn::Cancel);
+        r.tap (Btn::Cancel);
+        if (r.dev.getLed (Btn::PatternSelect) == Led::Off) r.tap (Btn::PatternSelect);
+        r.tap (Btn::Rec);                       // pattern rec standby
+        if (order == 1) r.tap (dest);
+        r.tap (Btn::Length);
+        r.dev.setKnob (KCtrl3, 3.0f / 40.0f);   // 4 bars
+        r.run (0.05);
+        juce::String shown = disp (r.dev);
+        r.tap (Btn::Length);
+        if (order == 0) r.tap (dest);
+        r.tap (Btn::Rec);                       // count-in, then recording
+        r.run (3.0);
+        r.tap (Btn::Pad1);
+        r.run (2.0);
+        r.tap (Btn::Rec);                       // stop + store
+        r.run (1.0);
+        const int bars = r.dev.getPatternBars (slot);
+        std::printf ("pattern A%d: LENGTH showed '%s', stored %d bars\n", slot + 1, shown.toRawUTF8(), bars);
+        check (bars == 4, order == 0 ? "LENGTH set before choosing the pad is kept (4 bars)"
+                                     : "LENGTH set after choosing the pad is kept (4 bars)");
+        r.run (0.5);
+    }
+    r.tap (Btn::Cancel);
+    if (r.dev.getLed (Btn::PatternSelect) != Led::Off) r.tap (Btn::PatternSelect);
+    r.run (0.5);
+
     // ---- MIDI note in triggers a pad ------------------------------------------------
-    r.midi.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 0);
+    r.midi.addEvent (juce::MidiMessage::noteOn (1, 36, (juce::uint8) 100), 0);
     float midiRms = r.run (0.3);
-    r.midi.addEvent (juce::MidiMessage::noteOff (1, 60), 0);
+    r.midi.addEvent (juce::MidiMessage::noteOff (1, 36), 0);
     r.run (0.5);
     std::printf ("midi note rms %.4f\n", midiRms);
-    check (midiRms > 0.001f, "MIDI note-on plays a pad");
+    check (midiRms > 0.001f, "MIDI note 36 plays pad A-1");
 
     // ---- state round-trip -------------------------------------------------------------
     auto state = r.dev.saveInternal();
