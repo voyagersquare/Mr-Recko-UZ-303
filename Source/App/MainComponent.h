@@ -6,6 +6,7 @@
 #include <atomic>
 
 #include "Engine/Device.h"
+#include "SystemAudioCapture.h"
 #include "UI/PanelComponent.h"
 
 // The whole application: owns the audio/MIDI devices, the emulated unit and the
@@ -55,6 +56,13 @@ private:
     void importFiles();
     void showHelp();
     juce::File stateDir() const;
+    void setInputSource (int source);
+
+public:
+    // where the unit's LINE IN / MIC comes from
+    enum InputSource { SourceCard = 0, SourcePc = 1, SourceBoth = 2 };
+
+private:
 
     juce::AudioDeviceManager deviceManager;
     uz::Device device;
@@ -77,6 +85,11 @@ private:
     juce::CriticalSection clockLock;
 
     float panelScale = 0.8f;
+
+    SystemAudioCapture pcCapture;
+    std::atomic<int> inputSource { SourceCard };
+    std::atomic<double> currentRate { 0.0 };
+    bool pcErrorShown = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
 };

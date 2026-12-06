@@ -130,6 +130,9 @@ public:
     juce::File getCardFolder() const { return cardFolder; }
     void loadFactoryContent();
     int getSampleBank() const { return sampleBankUi.load(); }
+    // false: the dry input is not monitored on the output while sampling (used when the
+    // input is the computer's own audio, which the user already hears)
+    void setInputMonitor (bool on) { inputMonitor.store (on); }
 
 private:
     struct Voice
@@ -250,6 +253,7 @@ private:
     Mode mode = Mode::Normal;
     int sampleBank = 0, patternBank = 0;
     std::atomic<int> sampleBankUi { 0 };
+    std::atomic<bool> inputMonitor { true };
     bool patternSelect = false;
     int currentSlot = 0;
     bool currentIsExt = false;

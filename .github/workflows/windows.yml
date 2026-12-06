@@ -10,11 +10,55 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Steinberg ASIO SDK (not stored in the repository). If no source answers, the app is
+      # built without ASIO and still has Windows Audio (WASAPI) / DirectSound.
+      - name: Fetch ASIO SDK
+        id: asio
+        shell: pwsh
+        run: |
+          $urls = @(
+            "https://www.steinberg.net/asiosdk",
+            "https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.4_2025-10-15.zip",
+            "https://download.steinberg.net/sdk_downloads/asiosdk_2.3.3_2019-06-14.zip"
+          )
+          $dir = ""
+          foreach ($u in $urls) {
+            try {
+              Invoke-WebRequest -Uri $u -OutFile asiosdk.zip -MaximumRedirection 10 -UseBasicParsing
+              Expand-Archive asiosdk.zip -DestinationPath asiosdk -Force
+              $h = Get-ChildItem asiosdk -Recurse -Filter iasiodrv.h | Select-Object -First 1
+              if ($h) { $dir = (Split-Path (Split-Path $h.FullName -Parent) -Parent); break }
+            } catch { Write-Host "ASIO SDK not available from $u : $_" }
+          }
+          if ($dir) {
+            $dir = $dir -replace '\\', '/'
+            "dir=$dir" >> $env:GITHUB_OUTPUT
+            Write-Host "::notice::ASIO SDK found: $dir"
+          } else {
+            Write-Host "::warning::ASIO SDK could not be downloaded - building without ASIO"
+          }
+
       - name: Configure
-        run: cmake -B build -A x64 -DUZ_BUILD_TESTS=ON
+        shell: pwsh
+        run: |
+          $asio = "${{ steps.asio.outputs.dir }}"
+          if ($asio) { cmake -B build -A x64 -DUZ_BUILD_TESTS=ON "-DUZ_ASIO_SDK_DIR=$asio" }
+          else { cmake -B build -A x64 -DUZ_BUILD_TESTS=ON }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build
-        run: cmake --build build --config Release --parallel
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --parallel 2>&1 | Tee-Object -FilePath build.log
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            # surface compiler errors as annotations
+            Select-String -Path build.log -Pattern ': (fatal )?error ' | Select-Object -First 30 | ForEach-Object {
+              $l = $_.Line -replace '%', '%25' -replace "`r", '' -replace "`n", ' '
+              Write-Host "::error::$l"
+            }
+          }
+          exit $code
 
       - name: Engine test
         run: '& "build/UZ303EngineTest_artefacts/Release/UZ303EngineTest.exe"'

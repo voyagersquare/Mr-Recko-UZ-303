@@ -1889,6 +1889,7 @@ void Device::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& m
     const float autoThresh = autoLevel > 0 ? std::pow (10.0f, (-48.0f + autoLevel * 5.0f) / 20.0f) : 0.0f;
     int peak = 0;
 
+    const bool monitorIn = inputMonitor.load();
     const float* inL = buffer.getReadPointer (0);
     const float* inR = nch > 1 ? buffer.getReadPointer (1) : inL;
 
@@ -1921,7 +1922,7 @@ void Device::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& m
             if (! recStereo) { float m = 0.5f * (xl + xr); xl = xr = m; }
             if (std::max (std::fabs (xl), std::fabs (xr)) > 0.89f) peak = 1;
             if (fxOn) { wetL += xl; wetR += xr; }
-            else { dryL += xl; dryR += xr; }
+            else if (monitorIn) { dryL += xl; dryR += xr; }
         }
         else
         {

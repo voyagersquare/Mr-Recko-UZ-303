@@ -41,6 +41,7 @@ target_sources(MrReckoUZ303
     PRIVATE
         Source/App/Main.cpp
         Source/App/MainComponent.cpp
+        Source/App/SystemAudioCapture.cpp
         Source/UI/PanelComponent.cpp
         Source/UI/SevenSegment.cpp
         Source/Engine/Device.cpp
@@ -58,6 +59,20 @@ target_compile_definitions(MrReckoUZ303
 
 if(MSVC)
     target_compile_options(MrReckoUZ303 PRIVATE /bigobj)
+endif()
+
+# ASIO (Windows): point UZ_ASIO_SDK_DIR at the Steinberg ASIO SDK (the folder that holds
+# common/iasiodrv.h). Without it the app still has Windows Audio (WASAPI) and DirectSound.
+set(UZ_ASIO_SDK_DIR "" CACHE PATH "Steinberg ASIO SDK folder (contains common/iasiodrv.h)")
+if(WIN32 AND UZ_ASIO_SDK_DIR)
+    if(NOT EXISTS "${UZ_ASIO_SDK_DIR}/common/iasiodrv.h")
+        message(FATAL_ERROR "UZ_ASIO_SDK_DIR does not contain common/iasiodrv.h: ${UZ_ASIO_SDK_DIR}")
+    endif()
+    target_include_directories(MrReckoUZ303 PRIVATE "${UZ_ASIO_SDK_DIR}/common")
+    target_compile_definitions(MrReckoUZ303 PRIVATE JUCE_ASIO=1)
+    message(STATUS "ASIO support: ON (${UZ_ASIO_SDK_DIR})")
+else()
+    message(STATUS "ASIO support: OFF")
 endif()
 
 target_link_libraries(MrReckoUZ303

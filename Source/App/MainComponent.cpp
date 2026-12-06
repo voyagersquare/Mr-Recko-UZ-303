@@ -12,6 +12,9 @@ enum MenuIds
     idOpenCard,
     idPower,
     idQuit,
+    idSrcCard,
+    idSrcPc,
+    idSrcBoth,
     idScaleBase = 100,
     idHelp = 200,
     idAbout
@@ -47,6 +50,7 @@ MainComponent::MainComponent()
         if (auto xml = juce::XmlDocument::parse (stateDir().getChildFile ("settings.xml")))
         {
             panelScale = (float) xml->getDoubleAttribute ("scale", panelScale);
+            inputSource = juce::jlimit (0, 2, xml->getIntAttribute ("inputSource", SourceCard));
             if (auto* a = xml->getChildByName ("DEVICESETUP")) audioState = std::make_unique<juce::XmlElement> (*a);
             for (auto* m : xml->getChildWithTagNameIterator ("KNOWNMIDI"))
                 openedMidiInputs.add (m->getStringAttribute ("id"));
@@ -61,7 +65,8 @@ MainComponent::MainComponent()
     deviceManager.addMidiInputDeviceCallback ({}, this);
     deviceManager.addChangeListener (this);
     enableAllMidiInputs();
-    startTimer (2000); // hot-plugged MIDI ports
+    startTimer (1000); // hot-plugged MIDI ports, PC capture status
+    setInputSource (inputSource.load());
 
     setSize (sizeForScale (panelScale).x, sizeForScale (panelScale).y);
 }
@@ -69,6 +74,7 @@ MainComponent::MainComponent()
 MainComponent::~MainComponent()
 {
     saveState();
+    pcCapture.stop();
     deviceManager.removeChangeListener (this);
     deviceManager.removeMidiInputDeviceCallback ({}, this);
     deviceManager.removeAudioCallback (this);
@@ -98,6 +104,7 @@ void MainComponent::saveState()
     }
     juce::XmlElement xml ("UZ303SETTINGS");
     xml.setAttribute ("scale", (double) panelScale);
+    xml.setAttribute ("inputSource", inputSource.load());
     if (auto a = deviceManager.createStateXml()) xml.addChildElement (a.release());
     for (auto& id : openedMidiInputs) xml.createNewChildElement ("KNOWNMIDI")->setAttribute ("id", id);
     xml.writeTo (stateDir().getChildFile ("settings.xml"));
@@ -142,6 +149,9 @@ void MainComponent::audioDeviceAboutToStart (juce::AudioIODevice* d)
     midiBlock.ensureSize (4096);
     midiCollector.reset (sr);
     device.prepare (sr, bs);
+    const bool rateChanged = std::abs (currentRate.exchange (sr) - sr) > 0.5;
+    if (rateChanged && inputSource.load() != SourceCard)
+        juce::MessageManager::callAsync ([this] { setInputSource (inputSource.load()); });
 }
 
 void MainComponent::audioDeviceStopped() {}
@@ -160,6 +170,11 @@ void MainComponent::audioDeviceIOCallbackWithContext (const float* const* in, in
         if (src != nullptr) buf.copyFrom (ch, 0, src, numSamples);
         else buf.clear (ch, 0, numSamples);
     }
+
+    // ... or / and whatever the computer is playing
+    const int src = inputSource.load();
+    if (src != SourceCard)
+        pcCapture.read (buf.getWritePointer (0), buf.getWritePointer (1), numSamples, src == SourceBoth);
 
     midiBlock.clear();
     midiCollector.removeNextBlockOfMessages (midiBlock, numSamples);
@@ -227,7 +242,36 @@ void MainComponent::enableAllMidiInputs()
     }
 }
 
-void MainComponent::timerCallback() { enableAllMidiInputs(); }
+void MainComponent::timerCallback()
+{
+    enableAllMidiInputs();
+    if (pcCapture.getState() == SystemAudioCapture::State::Failed && ! pcErrorShown)
+    {
+        pcErrorShown = true;
+        const auto msg = juce::String::fromUTF8 (pcCapture.getError().c_str());
+        setInputSource (SourceCard);
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                                                juce::String::fromUTF8 ("Zvuk s računala"), msg);
+    }
+}
+
+void MainComponent::setInputSource (int source)
+{
+    if (source != SourceCard && ! SystemAudioCapture::isSupportedPlatform()) source = SourceCard;
+    inputSource = source;
+    // the computer's own audio is already audible: don't monitor it a second time
+    device.setInputMonitor (source == SourceCard);
+    if (source == SourceCard)
+    {
+        pcCapture.stop();
+        return;
+    }
+    pcErrorShown = false;
+    double sr = currentRate.load();
+    if (sr <= 0)
+        if (auto* d = deviceManager.getCurrentAudioDevice()) sr = d->getCurrentSampleRate();
+    pcCapture.start (sr > 0 ? sr : 48000.0);
+}
 
 // =========================================================================
 juce::StringArray MainComponent::getMenuBarNames()
@@ -241,6 +285,14 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
     if (index == 0)
     {
         m.addItem (idAudioSettings, juce::String::fromUTF8 ("Audio i MIDI postavke..."));
+        m.addSeparator();
+        const bool pcOk = SystemAudioCapture::isSupportedPlatform();
+        const int src = inputSource.load();
+        m.addSectionHeader (juce::String::fromUTF8 ("Ulaz za sempliranje (LINE IN / MIC)"));
+        m.addItem (idSrcCard, juce::String::fromUTF8 ("Ulaz zvučne kartice"), true, src == SourceCard);
+        m.addItem (idSrcPc, juce::String::fromUTF8 ("Zvuk s računala (sve što svira na PC-u)")
+                                + (pcOk ? "" : " - samo Windows"), pcOk, src == SourcePc);
+        m.addItem (idSrcBoth, juce::String::fromUTF8 ("Zvučna kartica + zvuk s računala"), pcOk, src == SourceBoth);
         m.addSeparator();
         m.addItem (idImport, juce::String::fromUTF8 ("Uvezi zvukove (WAV/AIFF) u trenutnu banku..."));
         m.addItem (idCardFolder, juce::String::fromUTF8 ("Mapa memorijske kartice..."));
@@ -272,13 +324,16 @@ void MainComponent::menuItemSelected (int id, int)
     {
         auto s = scales[id - idScaleBase];
         if (auto* area = juce::Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds()))
-            s = std::min (s, (float) (area->userArea.getHeight() - 60 - (menuBar ? menuHeight : 0)) / panel.getPanelHeight());
+            s = std::min (s, (float) (area->userBounds.getHeight() - 60 - (menuBar ? menuHeight : 0)) / panel.getPanelHeight());
         setPanelScale (s);
         return;
     }
     switch (id)
     {
         case idAudioSettings: showAudioSettings(); break;
+        case idSrcCard: setInputSource (SourceCard); break;
+        case idSrcPc: setInputSource (SourcePc); break;
+        case idSrcBoth: setInputSource (SourceBoth); break;
         case idImport: importFiles(); break;
         case idCardFolder: chooseCardFolder(); break;
         case idOpenCard:
@@ -359,6 +414,11 @@ void MainComponent::showHelp()
             "  Povuci WAV/AIFF datoteke na pad: uvoz u trenutnu banku.\n\n"
             "TIPKOVNICA\n"
             "  1-8 padovi, H = HOLD, E = EXT SOURCE, Esc = CANCEL\n\n"
+            "SEMPLIRANJE ZVUKA S RAČUNALA (Windows)\n"
+            "  Uređaj > Zvuk s računala: sve što svira na PC-u (preglednik,\n"
+            "  player, DAW...) dolazi na ulaz uređaja. Zatim REC, odaberi pad,\n"
+            "  REC za početak i REC (ili pad) za kraj - kao s LINE IN ulazom.\n"
+            "  CTRL 3 tijekom čekanja na snimanje mijenja ulaznu razinu.\n\n"
             "MIDI\n"
             "  Note 36-67 (kanal 1) sviraju padove, MIDI clock upravlja\n"
             "  tempom i pokreće pattern (TIME/BPM pri uključivanju: Aut/tMp/oFF)."));

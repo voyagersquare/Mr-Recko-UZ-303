@@ -15,7 +15,7 @@ public:
         if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
         {
             const auto full = mc->sizeForScale (1.0f);
-            const float fit = (float) (d->userArea.getHeight() - 70) / (float) full.y;
+            const float fit = (float) (d->userBounds.getHeight() - 70) / (float) full.y;
             if (mc->getPanelScale() > fit) mc->setPanelScale (std::max (0.4f, fit));
         }
 
