@@ -96,8 +96,9 @@ private:
     std::array<bool, uz::kNumBtns> latched {};
     std::map<int, uz::Btn> mouseKeys;           // per mouse/touch source
     int dragKnob = -1;
-    float dragStartValue = 0;
-    juce::Point<float> dragStart;
+    float dragValue = 0;
+    juce::Point<float> dragLast;
+    float wheelAccum = 0;
     std::map<int, uz::Btn> keyboardDown;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PanelComponent)

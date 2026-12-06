@@ -81,7 +81,8 @@ Izbornik:
 * **desni klik** ili **Ctrl/Cmd + klik** = tipka ostaje *zaključana* dolje (ponovni klik je otpušta).
   Tako se rade kombinacije: npr. desni klik na **REMAIN**, zatim klik na pad → efekt na tom padu;
   desni klik **CANCEL** + **REC** → auto-trigger razina; **MFX** + okretanje **CTRL 3** → izbor MFX-a.
-* **gumbi (VOLUME, CTRL 1–3)**: povlačenje gore/dolje, kotačić miša, **Shift** = fino, **dvoklik** = sredina
+* **gumbi (VOLUME, CTRL 1–3)**: povlačenje gore/dolje (za cijeli okret ~450 px), **Shift** + povlačenje = 10× finije,
+  kotačić miša = jedan mali korak po zarezu (1 BPM na tempu; sa Shiftom 10× manji), **dvoklik** = sredina
 * klik na natpis **POWER ON** na kućištu = uključi / isključi. Ako je pri uključivanju neka tipka zaključana,
   izvodi se njena „power-on” funkcija (npr. CANCEL+DEL+REMAIN = tvornička inicijalizacija, CANCEL = protect off).
 * povuci **WAV / AIFF / FLAC** na pad → uvoz u trenutnu banku (više datoteka puni sljedeće padove)

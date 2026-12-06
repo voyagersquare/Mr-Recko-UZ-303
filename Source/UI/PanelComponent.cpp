@@ -251,8 +251,10 @@ void PanelComponent::mouseDown (const juce::MouseEvent& e)
     if (int k = knobAt (p); k >= 0)
     {
         dragKnob = k;
-        dragStartValue = dev.getKnob (k);
-        dragStart = e.position;
+        dragValue = dev.getKnob (k);
+        dragLast = e.position;
+        // the pointer may travel past the screen edge during long, fine drags
+        e.source.enableUnboundedMouseMovement (true, false);
         return;
     }
     if (auto* key = keyAt (p))
@@ -280,15 +282,19 @@ void PanelComponent::mouseDrag (const juce::MouseEvent& e)
 {
     if (dragKnob >= 0)
     {
-        const float sens = e.mods.isShiftDown() ? 0.0008f : 0.0045f;
-        float v = dragStartValue + (dragStart.y - e.position.y) / scale() * sens * 1.0f
-                  + (e.position.x - dragStart.x) / scale() * sens * 0.35f;
-        dev.setKnob (dragKnob, juce::jlimit (0.0f, 1.0f, v));
+        // incremental, so pressing/releasing Shift mid-drag never makes the value jump.
+        // normal: full turn over ~450 panel px; Shift: ten times finer (~4500 px)
+        const float sens = e.mods.isShiftDown() ? 0.00022f : 0.0022f;
+        const auto d = (e.position - dragLast) / scale();
+        dragLast = e.position;
+        dragValue = juce::jlimit (0.0f, 1.0f, dragValue + (-d.y + d.x * 0.3f) * sens);
+        dev.setKnob (dragKnob, dragValue);
     }
 }
 
 void PanelComponent::mouseUp (const juce::MouseEvent& e)
 {
+    if (dragKnob >= 0) e.source.enableUnboundedMouseMovement (false);
     dragKnob = -1;
     auto it = mouseKeys.find (e.source.getIndex());
     if (it != mouseKeys.end())
@@ -305,8 +311,25 @@ void PanelComponent::mouseDoubleClick (const juce::MouseEvent& e)
 
 void PanelComponent::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    if (int k = knobAt (e.position / scale()); k >= 0)
-        dev.setKnob (k, juce::jlimit (0.0f, 1.0f, dev.getKnob (k) + w.deltaY * 0.12f));
+    const int k = knobAt (e.position / scale());
+    if (k < 0) return;
+    // one wheel notch = one small step (1/160 of the range, i.e. 1 BPM on the tempo knob);
+    // with Shift ten times smaller. Shift+wheel arrives as horizontal on some systems.
+    const float delta = std::abs (w.deltaY) > 0.0f ? w.deltaY : -w.deltaX;
+    if (std::abs (delta) < 1.0e-6f) return;
+    int steps;
+    if (w.isSmooth)
+    {
+        // trackpads: accumulate the continuous scroll into notch-sized steps
+        wheelAccum += delta;
+        steps = (int) (wheelAccum / 0.12f);
+        if (steps == 0) return;
+        wheelAccum -= (float) steps * 0.12f;
+    }
+    else
+        steps = delta > 0.0f ? 1 : -1; // a mouse wheel: exactly one step per notch
+    const float step = e.mods.isShiftDown() ? 1.0f / 1600.0f : 1.0f / 160.0f;
+    dev.setKnob (k, juce::jlimit (0.0f, 1.0f, dev.getKnob (k) + (float) steps * step));
 }
 
 void PanelComponent::mouseMove (const juce::MouseEvent& e)
