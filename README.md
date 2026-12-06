@@ -1,1 +1,124 @@
-# Mr-Recko-UZ-303
+# Mr. Recko UZ-303
+
+Emulacija sampler/efekt jedinice iz 2001. (Dr. Sample serija, „303”) kao **VST3 / AU plugin i samostalna aplikacija**.
+Sučelje je fotorealistični render uređaja napravljen u **Blenderu**, a sav tisak na panelu (natpisi, linije, logotipi)
+generiran je kao vektorska grafika i rasteriziran **Inkscapeom**. Izgled odgovara originalu u svemu osim imena:
+marka je **RECKO**, model **UZ-303**, a uređaj se zove **Mr.Recko**.
+
+> Ovo je neovisan projekt. Nije povezan s tvrtkama BOSS ni Roland niti ga one podržavaju. Nazivi su korišteni samo
+> kao opis funkcionalnosti. U sučelju nema njihovih logotipa ni zaštitnih znakova.
+
+![panel](art/preview.png)
+
+## Što je emulirano
+
+| Hardver | UZ-303 |
+|---|---|
+| polifonija 8 glasova (stereo uzorak = 2 glasa) | ✔ s krađom najstarijeg glasa |
+| 8 osvijetljenih padova, banke A–D (C/D = SmartMedia kartica) | ✔ banke C/D se spremaju kao WAV u mapu „kartice” |
+| 20-bitni AD/DA | ✔ kvantizacija pri samplanju |
+| Standard 44,1 kHz / Long 22,05 kHz / Lo-Fi 11,025 kHz | ✔ stvarna decimacija (s namjernim aliasingom) |
+| interna memorija 31 s / 63 s / 3 min 10 s | ✔ brojač „rEM”, poruka „FuL” |
+| SmartMedia do 33 / 66 / 202 min | ✔ |
+| uvoz WAV/AIFF | ✔ povuci datoteku na pad |
+| 26 efekata, uvijek samo jedan aktivan, CTRL 1–3 u realnom vremenu | ✔ |
+| 5 izravnih: FILTER+DRIVE, PITCH SHIFTER, DELAY (do ~1450 ms, sinkroniziran na tempo), VINYL SIM., ISOLATOR | ✔ |
+| 21 MFX (MFX + CTRL 3 bira tip) | ✔ |
+| efekt po padu (REMAIN + pad), EXT SOURCE kroz efekt | ✔ |
+| resampling | ✔ RESAMPLE |
+| GATE / LOOP / REVERSE, START/END/LEVEL, TIME/BPM (time-stretch) | ✔ |
+| MARK (označavanje početka uživo) | ✔ |
+| pattern sekvencer: snimanje u realnom vremenu, do 99 taktova, ~7500 nota, kvantizacija, TAP TEMPO | ✔ (96 PPQ) |
+| ulazni/izlazni limiter („pumpanje”) | ✔ kompresor + meki limiter na izlazu |
+| LINE IN / MIC / LINE OUT / PHONES / MIDI IN | ✔ ulaz plugina = Line In, MIDI note → padovi, tempo hosta umjesto MIDI clocka |
+| kombinacije tipki pri uključivanju (inicijalizacija, protect, MIDI kanal, sync) | ✔ |
+
+### Popis efekata
+**Izravni:** Filter+Drive, Pitch Shifter, Delay, Vinyl Sim., Isolator.
+**MFX (1–21):** 1 Reverb, 2 Tape Echo, 3 Chorus, 4 Flanger, 5 Phaser, 6 Tremolo/Pan, 7 Distortion, 8 Overdrive,
+9 Fuzz, 10 Wah, 11 Low Boost, 12 Compressor, 13 Equalizer, 14 Lo-Fi, 15 Noise Generator, 16 Radio Tuning,
+17 Slicer, 18 Ring Modulator, 19 Chromatic Pitch Shifter, 20 Voice Transformer, 21 Center Canceler.
+Nazivi parametara na zaslonu prate priručnik (npr. `t32…t1` za vrijeme delaya, `P01–P16` za slicer uzorke,
+imena nota za kromatski pitch).
+
+## Rukovanje
+
+**Mišem**
+
+* **lijevi klik** = pritisak tipke (drži dok držiš miš)
+* **desni klik** ili **Ctrl/Cmd + klik** = tipka ostaje *zaključana* dolje (ponovni klik je otpušta).
+  Tako se rade kombinacije: npr. desni klik na **REMAIN**, zatim klik na pad → efekt na tom padu;
+  desni klik **CANCEL** + **REC** → auto-trigger razina; **MFX** + okretanje **CTRL 3** → izbor MFX-a.
+* **gumbi (VOLUME, CTRL 1–3)**: povlačenje gore/dolje, kotačić miša, **Shift** = fino, **dvoklik** = sredina
+* klik na natpis **POWER ON** na kućištu = uključi / isključi. Ako je pri uključivanju neka tipka zaključana,
+  izvodi se njena „power-on” funkcija (npr. CANCEL+DEL+REMAIN = tvornička inicijalizacija, CANCEL = protect off).
+* povuci **WAV / AIFF / FLAC** na pad → uvoz u trenutnu banku (više datoteka puni sljedeće padove)
+* prozor se može slobodno povećavati/smanjivati (fiksni omjer)
+
+**Tipkovnica:** `1`–`8` padovi, `H` HOLD, `E` EXT SOURCE, `Esc` CANCEL.
+
+**Kartica:** banke C i D se spremaju u `Dokumenti/Mr Recko UZ-303/SmartMedia` (WAV + pattern datoteke).
+Banke A/B (interna memorija) i postavke spremaju se u stanje projekta u DAW-u.
+
+**Tvornički sadržaj:** banka A ima sintetizirane bubnjeve i loop, pattern A1 je demo na 90 BPM
+(`PATTERN SELECT` → pad 1).
+
+## Izgradnja
+
+Potrebno: CMake ≥ 3.22, C++20 prevoditelj, JUCE 9 (preuzima se automatski).
+
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+```
+
+```bash
+cmake --build build --config Release -j
+```
+
+S lokalnim JUCE-om: `-DJUCE_DIR=/putanja/do/JUCE`. Rezultati su u `build/MrReckoUZ303_artefacts/Release/`
+(`VST3/`, `Standalone/`, na macOS-u i `AU/`). Na Linuxu treba uobičajene JUCE pakete
+(`libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libfreetype-dev libfontconfig1-dev`).
+
+Test enginea bez sučelja (samplanje, svi efekti, sekvencer, MIDI, spremanje stanja, uvoz WAV-a):
+
+```bash
+./build/UZ303EngineTest_artefacts/Release/UZ303EngineTest
+```
+
+## Kako je nastalo sučelje (Inkscape + Blender)
+
+Sve se generira iz koda, a jedini izvor mjera je `art/layout.py` (koordinate svih tipki, gumba, zaslona u
+pikselima panela 772 × 1124; 1 px ≈ 0,22 mm).
+
+1. `art/gen_art.py` napiše SVG tisak (gornja ploča, natpisi tipki, prednja strana kućišta) i rasterizira ga
+   **Inkscapeom** u 3× rezoluciji.
+2. `art/blender_build.py` (Blender 5 / `bpy`) složi 3D model: aluminijsku ploču s brušenom teksturom,
+   gumene tipke i padove s emisijom za LED, potenciometre, zaslon i kućište, te renderira **Cycles**om
+   (ortografska kamera nagnuta 16°, OIDN denoiser):
+   * `Resources/panel_off.png` – sve ugašeno
+   * `Resources/panel_on.png` – sve LED upaljene (plugin iz njega izrezuje upaljene tipke)
+   * `Resources/knob_strip.png` – 101 sličica potenciometra (−150° … +150°)
+   * `Resources/layout.json` – projicirane koordinate tipki iz 3D scene, za klikove
+
+```bash
+python3 art/gen_art.py
+```
+
+```bash
+python3 art/blender_build.py
+```
+
+(drugi korak traži Python s modulom `bpy`, npr. `pip install bpy`.)
+
+## Struktura
+
+```
+Source/Engine/Device.*        stroj stanja uređaja, glasovi, samplanje, sekvencer, MIDI, kartica
+Source/Engine/Effects.*       26 efekata + formatiranje vrijednosti za zaslon
+Source/Engine/FactoryContent.* tvornički uzorci i demo pattern
+Source/PluginProcessor.*      JUCE AudioProcessor (stereo Line In → Line Out, MIDI in)
+Source/PluginEditor.*         panel: renderi + živi LED-ovi, zaslon, potenciometri
+Source/UI/SevenSegment.*      3-znamenkasti crveni LED zaslon
+Tests/EngineTest.cpp          headless test
+art/                          Inkscape + Blender pipeline
+```

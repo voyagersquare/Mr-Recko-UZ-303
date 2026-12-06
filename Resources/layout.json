@@ -1,0 +1,447 @@
+{
+ "panel": [
+  772,
+  1124
+ ],
+ "buttons": {
+  "fx_filter": {
+   "rect": [
+    313.0,
+    306.24,
+    377.0,
+    346.0
+   ],
+   "style": "dsp",
+   "lit": true
+  },
+  "fx_pitch": {
+   "rect": [
+    400.0,
+    306.24,
+    462.0,
+    346.0
+   ],
+   "style": "dsp",
+   "lit": true
+  },
+  "fx_delay": {
+   "rect": [
+    484.0,
+    306.24,
+    547.0,
+    346.0
+   ],
+   "style": "dsp",
+   "lit": true
+  },
+  "fx_mfx": {
+   "rect": [
+    313.0,
+    360.24,
+    377.0,
+    399.0
+   ],
+   "style": "dsp",
+   "lit": true
+  },
+  "fx_vinyl": {
+   "rect": [
+    400.0,
+    360.24,
+    462.0,
+    399.0
+   ],
+   "style": "dsp",
+   "lit": true
+  },
+  "fx_isolator": {
+   "rect": [
+    484.0,
+    360.24,
+    547.0,
+    399.0
+   ],
+   "style": "dsp",
+   "lit": true
+  },
+  "start_end_level": {
+   "rect": [
+    591.0,
+    306.24,
+    657.0,
+    346.0
+   ],
+   "style": "edit",
+   "lit": true
+  },
+  "time_bpm": {
+   "rect": [
+    591.0,
+    360.24,
+    657.0,
+    399.0
+   ],
+   "style": "edit",
+   "lit": true
+  },
+  "pattern_select": {
+   "rect": [
+    270.0,
+    509.99,
+    331.0,
+    551.0
+   ],
+   "style": "key",
+   "lit": true
+  },
+  "length": {
+   "rect": [
+    398.0,
+    509.99,
+    462.0,
+    551.0
+   ],
+   "style": "key",
+   "lit": true
+  },
+  "quantize": {
+   "rect": [
+    482.0,
+    509.99,
+    545.0,
+    551.0
+   ],
+   "style": "key",
+   "lit": true
+  },
+  "tap_tempo": {
+   "rect": [
+    612.0,
+    507.99,
+    678.0,
+    550.0
+   ],
+   "style": "key",
+   "lit": true
+  },
+  "cancel": {
+   "rect": [
+    97.0,
+    606.99,
+    162.0,
+    643.0
+   ],
+   "style": "key",
+   "lit": false
+  },
+  "remain": {
+   "rect": [
+    182.0,
+    606.99,
+    249.0,
+    643.0
+   ],
+   "style": "key",
+   "lit": false
+  },
+  "long_lofi": {
+   "rect": [
+    270.0,
+    608.99,
+    333.0,
+    644.0
+   ],
+   "style": "key",
+   "lit": true
+  },
+  "stereo": {
+   "rect": [
+    355.0,
+    608.99,
+    417.0,
+    644.0
+   ],
+   "style": "key",
+   "lit": true
+  },
+  "gate": {
+   "rect": [
+    441.0,
+    608.99,
+    504.0,
+    644.0
+   ],
+   "style": "key",
+   "lit": true
+  },
+  "loop": {
+   "rect": [
+    527.0,
+    608.99,
+    589.0,
+    644.0
+   ],
+   "style": "key",
+   "lit": true
+  },
+  "reverse": {
+   "rect": [
+    612.0,
+    608.99,
+    673.0,
+    644.0
+   ],
+   "style": "key",
+   "lit": true
+  },
+  "del": {
+   "rect": [
+    108.0,
+    672.99,
+    152.0,
+    719.0
+   ],
+   "style": "key",
+   "lit": true
+  },
+  "rec": {
+   "rect": [
+    185.0,
+    674.99,
+    247.0,
+    717.0
+   ],
+   "style": "key",
+   "lit": true
+  },
+  "resample": {
+   "rect": [
+    270.0,
+    672.99,
+    333.0,
+    720.0
+   ],
+   "style": "key",
+   "lit": true
+  },
+  "mark": {
+   "rect": [
+    355.0,
+    672.99,
+    418.0,
+    720.0
+   ],
+   "style": "key",
+   "lit": true
+  },
+  "bank_a": {
+   "rect": [
+    441.0,
+    673.99,
+    481.0,
+    720.0
+   ],
+   "style": "key",
+   "lit": true
+  },
+  "bank_b": {
+   "rect": [
+    505.0,
+    673.99,
+    545.0,
+    720.0
+   ],
+   "style": "key",
+   "lit": true
+  },
+  "bank_c": {
+   "rect": [
+    569.0,
+    673.99,
+    610.0,
+    720.0
+   ],
+   "style": "key",
+   "lit": true
+  },
+  "bank_d": {
+   "rect": [
+    634.0,
+    673.99,
+    674.0,
+    720.0
+   ],
+   "style": "key",
+   "lit": true
+  },
+  "pad1": {
+   "rect": [
+    95.0,
+    755.37,
+    191.0,
+    841.0
+   ],
+   "style": "pad",
+   "lit": true
+  },
+  "pad2": {
+   "rect": [
+    216.0,
+    755.37,
+    313.0,
+    841.0
+   ],
+   "style": "pad",
+   "lit": true
+  },
+  "pad3": {
+   "rect": [
+    339.0,
+    755.37,
+    435.0,
+    841.0
+   ],
+   "style": "pad",
+   "lit": true
+  },
+  "pad4": {
+   "rect": [
+    461.0,
+    755.37,
+    557.0,
+    841.0
+   ],
+   "style": "pad",
+   "lit": true
+  },
+  "hold": {
+   "rect": [
+    582.0,
+    755.37,
+    678.0,
+    841.0
+   ],
+   "style": "pad",
+   "lit": false
+  },
+  "pad5": {
+   "rect": [
+    95.0,
+    865.37,
+    191.0,
+    951.0
+   ],
+   "style": "pad",
+   "lit": true
+  },
+  "pad6": {
+   "rect": [
+    216.0,
+    865.37,
+    313.0,
+    951.0
+   ],
+   "style": "pad",
+   "lit": true
+  },
+  "pad7": {
+   "rect": [
+    339.0,
+    865.37,
+    435.0,
+    951.0
+   ],
+   "style": "pad",
+   "lit": true
+  },
+  "pad8": {
+   "rect": [
+    461.0,
+    865.37,
+    557.0,
+    951.0
+   ],
+   "style": "pad",
+   "lit": true
+  },
+  "ext_source": {
+   "rect": [
+    582.0,
+    865.37,
+    678.0,
+    951.0
+   ],
+   "style": "ext",
+   "lit": true
+  }
+ },
+ "knobs": {
+  "volume": {
+   "center": [
+    165,
+    197
+   ],
+   "radius": 52
+  },
+  "ctrl1": {
+   "center": [
+    314,
+    197
+   ],
+   "radius": 52
+  },
+  "ctrl2": {
+   "center": [
+    463,
+    197
+   ],
+   "radius": 52
+  },
+  "ctrl3": {
+   "center": [
+    610,
+    197
+   ],
+   "radius": 52
+  }
+ },
+ "knob_strip": {
+  "frames": 101,
+  "cols": 10,
+  "cell": 150,
+  "sweep_deg": 300.0
+ },
+ "display": {
+  "rect": [
+   108,
+   318,
+   286,
+   398
+  ],
+  "digits": [
+   [
+    118,
+    322,
+    166,
+    394
+   ],
+   [
+    170,
+    322,
+    218,
+    394
+   ],
+   [
+    222,
+    322,
+    270,
+    394
+   ]
+  ]
+ },
+ "peak_led": [
+  534,
+  263,
+  3.2
+ ]
+}

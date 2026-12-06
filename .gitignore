@@ -1,0 +1,5 @@
+build/
+art/build/
+art/__pycache__/
+*.blend1
+.DS_Store
