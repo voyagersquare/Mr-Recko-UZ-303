@@ -96,6 +96,12 @@ def world(scene):
     bg = w.node_tree.nodes["Background"]
     bg.inputs["Color"].default_value = (0.62, 0.62, 0.64, 1)
     bg.inputs["Strength"].default_value = 0.22
+    # the flat grey world must not show up in reflections: glossy surfaces only mirror the
+    # softbox / lights, so black plastic stays deep black with a soft sheen
+    try:
+        w.visibility.glossy = False
+    except AttributeError:
+        w.cycles_visibility.glossy = False
 
 
 def lights(coll):
@@ -111,12 +117,71 @@ def lights(coll):
         o.rotation_euler = d.to_track_quat("-Z", "Y").to_euler()
         coll.objects.link(o)
         return o
-    # key light: big soft box above, slightly to the left and toward the front
-    area("Key", (-180, -120, 520), 420, 2.3e6, (1.0, 0.985, 0.96))
+    # key light: soft box above, slightly to the left and toward the front
+    area("Key", (-180, -120, 520), 300, 2.3e6, (1.0, 0.985, 0.96))
     # fill from the right
     area("Fill", (320, 60, 300), 300, 3.0e5, (0.95, 0.97, 1.0))
     # front light so the front face / jacks are readable
     area("Front", (0, -520, 120), 300, 2.0e5)
+    reflection_softbox(coll)
+
+
+def reflection_softbox(coll):
+    """A large emitter placed exactly in the mirror direction of the (orthographic) camera.
+    It is invisible to the camera and diffusely almost irrelevant, but every glossy surface
+    (black plastic, keys, knobs) reflects it as a soft diagonal sheen."""
+    centre = W(L.PANEL_W / 2, L.PANEL_H / 2, 0)
+    mirror = Vector((0, math.sin(TILT), math.cos(TILT)))
+    dist = 900.0
+    size = 700.0
+    me = bpy.data.meshes.new("Softbox")
+    bm = bmesh.new()
+    h = size / 2
+    vs = [bm.verts.new(v) for v in ((-h, -h, 0), (h, -h, 0), (h, h, 0), (-h, h, 0))]
+    face = bm.faces.new(vs)
+    uv = bm.loops.layers.uv.new()
+    for loop in face.loops:
+        co = loop.vert.co
+        loop[uv].uv = ((co.x + h) / size, (co.y + h) / size)
+    bm.to_mesh(me)
+    bm.free()
+    o = bpy.data.objects.new("Softbox", me)
+    o.location = centre + mirror * dist
+    o.rotation_euler = (-mirror).to_track_quat("-Z", "Y").to_euler()
+    o.visible_camera = False
+    o.visible_shadow = False
+    o.visible_diffuse = False
+    coll.objects.link(o)
+    m = bpy.data.materials.new("SoftboxMat")
+    m.use_nodes = True
+    nt = m.node_tree
+    n = nt.nodes
+    for x in list(n):
+        if x.type != "OUTPUT_MATERIAL":
+            n.remove(x)
+    out = [x for x in n if x.type == "OUTPUT_MATERIAL"][0]
+    tc = n.new("ShaderNodeTexCoord")
+    # diagonal band: brighter towards the upper left, fading to nothing at the lower right
+    grad = n.new("ShaderNodeTexGradient")
+    grad.gradient_type = "LINEAR"
+    mp = n.new("ShaderNodeMapping")
+    mp.inputs["Rotation"].default_value = (0, 0, math.radians(-35))
+    mp.inputs["Location"].default_value = (-0.15, 0.45, 0)
+    nt.links.new(tc.outputs["UV"], mp.inputs["Vector"])
+    nt.links.new(mp.outputs["Vector"], grad.inputs["Vector"])
+    ramp = n.new("ShaderNodeValToRGB")
+    e = ramp.color_ramp.elements
+    e[0].position = 0.0
+    e[0].color = (0.85, 0.85, 0.88, 1)
+    e[1].position = 0.6
+    e[1].color = (0.0, 0.0, 0.0, 1)
+    nt.links.new(grad.outputs["Fac"], ramp.inputs["Fac"])
+    em = n.new("ShaderNodeEmission")
+    em.inputs["Strength"].default_value = 0.4
+    nt.links.new(ramp.outputs["Color"], em.inputs["Color"])
+    nt.links.new(em.outputs[0], out.inputs["Surface"])
+    o.data.materials.append(m)
+    return o
 
 
 def camera(scene, coll, center_px=(L.PANEL_W / 2, L.PANEL_H / 2), span_px=L.PANEL_H, name="Cam"):
@@ -213,11 +278,35 @@ def mat_plate():
     ramp.color_ramp.elements[1].color = srgb((250, 248, 238))
     nt.links.new(noise.outputs["Fac"], ramp.inputs["Fac"])
     tex = planar_tex(nt, os.path.join(BUILD, "plate_print.png"))
-    col = mix_rgb(nt, ramp.outputs["Color"], tex.outputs["Color"], tex.outputs["Alpha"])
+    # "dark" = printed black areas (the big black panel, legends): deep, glossy plastic-like ink
+    bw = n.new("ShaderNodeRGBToBW")
+    nt.links.new(tex.outputs["Color"], bw.inputs[0])
+    lum8 = n.new("ShaderNodeMath"); lum8.operation = "MULTIPLY"; lum8.inputs[1].default_value = 10.0
+    lum8.use_clamp = True
+    nt.links.new(bw.outputs[0], lum8.inputs[0])
+    dark = n.new("ShaderNodeMath"); dark.operation = "SUBTRACT"; dark.inputs[0].default_value = 1.0
+    nt.links.new(lum8.outputs[0], dark.inputs[1])
+    darkA = n.new("ShaderNodeMath"); darkA.operation = "MULTIPLY"
+    nt.links.new(dark.outputs[0], darkA.inputs[0])
+    nt.links.new(tex.outputs["Alpha"], darkA.inputs[1])
+    ink = mix_rgb(nt, tex.outputs["Color"], (0.0035, 0.0035, 0.0042, 1.0), dark.outputs[0])
+    col = mix_rgb(nt, ramp.outputs["Color"], ink, tex.outputs["Alpha"])
     nt.links.new(col, b.inputs["Base Color"])
-    nt.links.new(mix_val(nt, 0.32, 0.62, tex.outputs["Alpha"]), b.inputs["Roughness"])
+    # printed black is smooth (no broad highlight from the key light), other inks satin
+    rough_print = mix_val(nt, 0.45, 0.1, darkA.outputs[0])
+    rmix = n.new("ShaderNodeMix"); rmix.data_type = "FLOAT"
+    nt.links.new(tex.outputs["Alpha"], rmix.inputs[0])
+    rmix.inputs[2].default_value = 0.32
+    nt.links.new(rough_print, rmix.inputs[3])
+    nt.links.new(rmix.outputs[0], b.inputs["Roughness"])
     nt.links.new(mix_val(nt, 0.12, 0.0, tex.outputs["Alpha"]), b.inputs["Metallic"])
-    nt.links.new(mix_val(nt, 0.5, 0.18, tex.outputs["Alpha"]), b.inputs["Specular IOR Level"])
+    nt.links.new(mix_val(nt, 0.5, 0.35, tex.outputs["Alpha"]), b.inputs["Specular IOR Level"])
+    coat = n.new("ShaderNodeMath"); coat.operation = "MULTIPLY"; coat.inputs[1].default_value = 0.85
+    nt.links.new(darkA.outputs[0], coat.inputs[0])
+    nt.links.new(coat.outputs[0], b.inputs["Coat Weight"])
+    b.inputs["Coat Roughness"].default_value = 0.16
+    b.inputs["Coat IOR"].default_value = 1.5
+
     bump = n.new("ShaderNodeBump")
     bump.inputs["Strength"].default_value = 0.05
     bump.inputs["Distance"].default_value = 0.02
@@ -230,9 +319,11 @@ def mat_body():
     m, nt, b = new_mat("Body")
     n = nt.nodes
     tex = planar_tex(nt, os.path.join(BUILD, "body_print.png"))
-    col = mix_rgb(nt, srgb((44, 43, 47)), tex.outputs["Color"], tex.outputs["Alpha"])
+    col = mix_rgb(nt, srgb((30, 30, 33)), tex.outputs["Color"], tex.outputs["Alpha"])
     nt.links.new(col, b.inputs["Base Color"])
-    b.inputs["Roughness"].default_value = 0.62
+    b.inputs["Roughness"].default_value = 0.48
+    b.inputs["Coat Weight"].default_value = 0.25
+    b.inputs["Coat Roughness"].default_value = 0.3
     noise = n.new("ShaderNodeTexNoise")
     noise.inputs["Scale"].default_value = 900.0
     bump = n.new("ShaderNodeBump")
@@ -242,17 +333,18 @@ def mat_body():
     return m
 
 
-def mat_key(name, base, lit=False, glow=(1.0, 0.18, 0.35), glow_strength=1.6, rough=0.55, label_col=True):
+def mat_key(name, base, lit=False, glow=(1.0, 0.18, 0.35), glow_strength=1.6, rough=0.42, label_col=True):
     m, nt, b = new_mat(name)
     tex = planar_tex(nt, os.path.join(BUILD, "labels.png"))
     col = mix_rgb(nt, srgb(base), tex.outputs["Color"], tex.outputs["Alpha"])
     nt.links.new(col, b.inputs["Base Color"])
     b.inputs["Roughness"].default_value = rough
-    b.inputs["Specular IOR Level"].default_value = 0.35
+    b.inputs["Specular IOR Level"].default_value = 0.5
     b.inputs["Subsurface Weight"].default_value = 0.12
     b.inputs["Subsurface Radius"].default_value = (1.0, 0.4, 0.4)
     b.inputs["Subsurface Scale"].default_value = 0.6
-    b.inputs["Coat Weight"].default_value = 0.08
+    b.inputs["Coat Weight"].default_value = 0.45
+    b.inputs["Coat Roughness"].default_value = 0.22
     if lit:
         inv = nt.nodes.new("ShaderNodeMath")
         inv.operation = "SUBTRACT"
@@ -350,7 +442,7 @@ KEY_LIT = {
     "pad": (236, 160, 176),
     "ext": (150, 120, 150),
 }
-KEY_HEIGHT = {"dsp": 3.0, "edit": 3.0, "key": 3.2, "pad": 4.5, "ext": 4.5}
+KEY_HEIGHT = {"dsp": 4.2, "edit": 4.2, "key": 4.4, "pad": 6.2, "ext": 6.2}
 
 
 def build_device(coll):
@@ -358,6 +450,7 @@ def build_device(coll):
         "plate": mat_plate(),
         "body": mat_body(),
         "dark": mat_simple("Dark", (14, 14, 16), 0.5),
+        "gap": mat_simple("Gap", (3, 3, 4), 0.9),
         "metal": mat_simple("Metal", (180, 180, 185), 0.25, 1.0),
         "jackhole": mat_simple("JackHole", (4, 4, 5), 0.8),
         "led_off": mat_simple("LedOff", (60, 10, 12), 0.2),
@@ -387,8 +480,12 @@ def build_device(coll):
         h = KEY_HEIGHT[style]
         rad = 1.3 if style not in ("pad", "ext") else 1.6
         o = prism("Key_" + bid, rounded_rect_pts(x0, y0, x1, y1, rad, 6), PLATE_Z - 0.5, PLATE_Z + h, coll,
-                  off_mats[style], bevel=0.9 if style not in ("pad", "ext") else 1.3, bevel_seg=5)
+                  off_mats[style], bevel=1.25 if style not in ("pad", "ext") else 1.8, bevel_seg=7)
         objects[bid] = (o, style, lit, h)
+        # the opening in the plate around the key: a dark gap that sells the depth
+        g = 0.55
+        prism("Gap_" + bid, rounded_rect_pts(x0 - g, y0 - g, x1 + g, y1 + g, rad + g, 6), PLATE_Z - 0.6, PLATE_Z + 0.02,
+              coll, mats["gap"], smooth=False)
 
     # PEAK led
     px, py, pr = L.PEAK_LED
@@ -430,27 +527,113 @@ def build_device(coll):
 # ---------------------------------------------------------------------------
 # knob
 # ---------------------------------------------------------------------------
+def lathe(name, profile, coll, mat, seg=128, smooth=True):
+    """surface of revolution around Z from a (radius, z) profile (outside -> in, top closed at r=0)"""
+    me = bpy.data.meshes.new(name)
+    bm = bmesh.new()
+    rings = []
+    for r, z in profile:
+        if r <= 1e-6:
+            rings.append([bm.verts.new((0, 0, z))])
+        else:
+            rings.append([bm.verts.new((r * math.cos(2 * math.pi * i / seg), r * math.sin(2 * math.pi * i / seg), z))
+                          for i in range(seg)])
+    for ra, rb in zip(rings, rings[1:]):
+        for i in range(seg):
+            j = (i + 1) % seg
+            if len(ra) == 1:
+                bm.faces.new((ra[0], rb[j], rb[i]))
+            elif len(rb) == 1:
+                bm.faces.new((ra[i], ra[j], rb[0]))
+            else:
+                bm.faces.new((ra[i], ra[j], rb[j], rb[i]))
+    if len(rings[0]) > 1:
+        bm.faces.new(list(reversed(rings[0])))
+    bm.normal_update()
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(me)
+    bm.free()
+    o = bpy.data.objects.new(name, me)
+    coll.objects.link(o)
+    o.data.materials.append(mat)
+    if smooth:
+        for p in me.polygons:
+            p.use_smooth = True
+    return o
+
+
+def mat_gloss_black(name, col=(10, 10, 12), rough=0.3, coat=0.9, coat_rough=0.08):
+    m, nt, b = new_mat(name)
+    b.inputs["Base Color"].default_value = srgb(col)
+    b.inputs["Roughness"].default_value = rough
+    b.inputs["Specular IOR Level"].default_value = 0.6
+    b.inputs["Coat Weight"].default_value = coat
+    b.inputs["Coat Roughness"].default_value = coat_rough
+    return m
+
+
 def build_knob(coll, loc=(0, 0, 0)):
-    black = mat_simple("KnobBlack", (16, 16, 19), 0.34)
-    black2 = mat_simple("KnobSkirt", (34, 35, 40), 0.42)
-    white = mat_simple("KnobWhite", (236, 236, 232), 0.35)
+    """Black knob like the original: a wide dished skirt with a raised rim, a narrow knurled
+    column, a domed top with a cream pointer insert and a white line on the skirt."""
+    black = mat_gloss_black("KnobBlack", (9, 9, 11), 0.28, 1.0, 0.06)
+    skirt_m = mat_gloss_black("KnobSkirt", (7, 7, 8), 0.4, 0.35, 0.1)
+    white = mat_simple("KnobWhite", (240, 237, 226), 0.28)
+    wb = white.node_tree.nodes["Principled BSDF"]
+    wb.inputs["Coat Weight"].default_value = 0.6
+    wb.inputs["Coat Roughness"].default_value = 0.1
+    wb.inputs["Subsurface Weight"].default_value = 0.15
     parts = []
-    R = 52 * K  # skirt radius in mm
-    parts.append(prism("KnobSkirt", cylinder_pts(R, 96), 0, 2.0, coll, black2, bevel=0.7, bevel_seg=5))
-    parts.append(prism("KnobStep", cylinder_pts(R * 0.84, 96), 1.5, 3.4, coll, black, bevel=0.6, bevel_seg=4))
-    # knurled body
-    teeth = 30
-    pts = []
-    for i in range(teeth * 4):
-        a = 2 * math.pi * i / (teeth * 4)
-        rr = R * (0.74 if (i % 4) in (0, 1) else 0.69)
-        pts.append((rr * math.cos(a), rr * math.sin(a)))
-    parts.append(prism("KnobBody", pts, 3.0, 13.5, coll, black, bevel=0.35, bevel_seg=2))
-    parts.append(prism("KnobCap", cylinder_pts(R * 0.70, 96), 13.0, 14.6, coll, black, bevel=0.9, bevel_seg=6))
-    # pointer: white dot + line on the cap, line on the skirt
-    parts.append(prism("KnobDot", cylinder_pts(3.1, 48, 0, 5.2), 14.55, 14.75, coll, white, bevel=0.08))
-    parts.append(prism("KnobLine", rounded_rect_pts(-0.6, 5.2, 0.6, R * 0.70 - 0.2, 0.2), 14.5, 14.72, coll, white))
-    parts.append(prism("KnobLine2", rounded_rect_pts(-0.6, R * 0.86, 0.6, R - 0.5, 0.2), 1.9, 2.08, coll, white))
+    R = 57 * K                    # skirt radius (mm)
+    C = R * 0.54                  # column radius
+    H = 15.0                      # column top
+    # skirt: outer wall, rounded rim lip, shallow dish that rises again to the column
+    parts.append(lathe("KnobSkirt", [
+        (R * 0.98, 0.0), (R, 0.25), (R, 1.3), (R * 0.995, 1.75), (R * 0.975, 2.05), (R * 0.95, 2.22),
+        (R * 0.92, 2.25), (R * 0.89, 2.12), (R * 0.84, 1.92), (R * 0.72, 1.78), (C * 1.15, 1.85),
+        (C * 1.04, 2.2), (C * 1.0, 2.6), (0, 2.6)], coll, skirt_m))
+    # knurled column, slightly tapered
+    teeth = 26
+    me = bpy.data.meshes.new("KnobColumn")
+    bm = bmesh.new()
+    rings = []
+    for z, sc in ((2.2, 1.06), (H - 0.6, 0.97)):
+        ring = []
+        for i in range(teeth * 4):
+            a = 2 * math.pi * i / (teeth * 4)
+            rr = C * sc * (1.0 if (i % 4) in (0, 1) else 0.9)
+            ring.append(bm.verts.new((rr * math.cos(a), rr * math.sin(a), z)))
+        rings.append(ring)
+    n = len(rings[0])
+    for i in range(n):
+        j = (i + 1) % n
+        bm.faces.new((rings[0][i], rings[0][j], rings[1][j], rings[1][i]))
+    bm.faces.new(list(reversed(rings[0])))
+    bm.faces.new(rings[1])
+    bm.normal_update()
+    bm.to_mesh(me)
+    bm.free()
+    col = bpy.data.objects.new("KnobColumn", me)
+    coll.objects.link(col)
+    col.data.materials.append(black)
+    md = col.modifiers.new("bevel", "BEVEL")
+    md.width = 0.22
+    md.segments = 2
+    md.limit_method = "ANGLE"
+    md.angle_limit = math.radians(30)
+    parts.append(col)
+    # domed top
+    Ct = C * 0.97
+    parts.append(lathe("KnobTop", [
+        (Ct * 0.98, H - 0.8), (Ct, H - 0.3), (Ct * 0.97, H + 0.25), (Ct * 0.9, H + 0.55), (Ct * 0.7, H + 0.75),
+        (0, H + 0.85)], coll, black))
+    # cream pointer insert: a short cylinder, off-centre toward the pointer, standing proud
+    ins_r = C * 0.58
+    ins_y = C * 0.33
+    parts.append(prism("KnobInsert", cylinder_pts(ins_r, 64, 0, ins_y), H - 0.5, H + 1.7, coll, white,
+                       bevel=0.35, bevel_seg=4))
+    # white line on the skirt (dish) from the column to the rim
+    parts.append(prism("KnobLine", rounded_rect_pts(-0.42, C * 1.12, 0.42, R * 0.93, 0.15), 1.6, 2.3, coll, white,
+                       smooth=False))
     root = bpy.data.objects.new("KnobRoot", None)
     coll.objects.link(root)
     for p in parts:
