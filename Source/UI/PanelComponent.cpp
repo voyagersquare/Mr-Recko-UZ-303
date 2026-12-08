@@ -349,6 +349,8 @@ void PanelComponent::mouseMove (const juce::MouseEvent& e)
 static Btn keyForCode (int code)
 {
     if (code >= '1' && code <= '8') return (Btn) ((int) Btn::Pad1 + (code - '1'));
+    if (code == juce::KeyPress::deleteKey) return Btn::TapTempo;   // Delete = TAP TEMPO (hold + effect = Effect Grab)
+    if (code == juce::KeyPress::insertKey) return Btn::Mark;       // Insert = MARK (hold + pad works too)
     switch (juce::CharacterFunctions::toLowerCase ((juce::juce_wchar) code))
     {
         case 'h': return Btn::Hold;
@@ -371,10 +373,13 @@ bool PanelComponent::keyPressed (const juce::KeyPress& k)
 bool PanelComponent::keyStateChanged (bool)
 {
     bool used = false;
-    for (int code : { '1', '2', '3', '4', '5', '6', '7', '8', 'H', 'E' })
+    for (int code : { (int) '1', (int) '2', (int) '3', (int) '4', (int) '5', (int) '6', (int) '7', (int) '8',
+                      (int) 'H', (int) 'E', juce::KeyPress::deleteKey, juce::KeyPress::insertKey })
     {
         Btn b = keyForCode (code);
-        const bool down = juce::KeyPress::isKeyCurrentlyDown (code) || juce::KeyPress::isKeyCurrentlyDown (juce::CharacterFunctions::toLowerCase ((juce::juce_wchar) code));
+        const bool letter = code == 'H' || code == 'E';
+        const bool down = juce::KeyPress::isKeyCurrentlyDown (code)
+                          || (letter && juce::KeyPress::isKeyCurrentlyDown (juce::CharacterFunctions::toLowerCase ((juce::juce_wchar) code)));
         const bool was = keyboardDown.count (code) > 0;
         if (down && ! was) { keyboardDown[code] = b; pressKey (b); used = true; }
         else if (! down && was) { keyboardDown.erase (code); releaseKey (b); used = true; }

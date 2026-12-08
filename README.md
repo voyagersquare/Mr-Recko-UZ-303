@@ -88,7 +88,8 @@ Izbornik:
 * povuci **WAV / AIFF / FLAC** na pad → uvoz u trenutnu banku (više datoteka puni sljedeće padove)
 * prozor se može slobodno povećavati/smanjivati (fiksni omjer)
 
-**Tipkovnica:** `1`–`8` padovi, `H` HOLD, `E` EXT SOURCE, `Esc` CANCEL.
+**Tipkovnica:** `1`–`8` padovi, `H` HOLD, `E` EXT SOURCE, `Esc` CANCEL, `Delete` TAP TEMPO, `Insert` MARK
+(tipke se mogu držati, npr. Delete + tipka efekta = Effect Grab, Insert + pad = MARK s padom).
 
 **Kartica:** banke C i D se spremaju u `Dokumenti/Mr Recko UZ-303/SmartMedia` (WAV + pattern datoteke).
 Banke A/B (interna memorija), postavke zvučne kartice i veličina prozora spremaju se automatski pri izlasku
