@@ -53,22 +53,52 @@ uint8_t SevenSegment::maskFor (char ch)
     }
 }
 
+void SevenSegment::drawWindow (juce::Graphics& g, juce::Rectangle<float> r, float scale)
+{
+    // smoked red filter window set into the black panel (manual fig. "BPM/VALUE")
+    const float rad = 3.0f * scale;
+    g.setColour (juce::Colours::black);
+    g.fillRoundedRectangle (r.expanded (1.5f * scale), rad + 1.5f * scale);
+    juce::ColourGradient base (juce::Colour (0xff160708), r.getX(), r.getY(),
+                               juce::Colour (0xff0a0405), r.getX(), r.getBottom(), false);
+    g.setGradientFill (base);
+    g.fillRoundedRectangle (r, rad);
+    // faint gloss on the filter glass
+    juce::Path gloss;
+    gloss.startNewSubPath (r.getX(), r.getY());
+    gloss.lineTo (r.getRight(), r.getY());
+    gloss.lineTo (r.getRight(), r.getY() + r.getHeight() * 0.22f);
+    gloss.lineTo (r.getX(), r.getY() + r.getHeight() * 0.48f);
+    gloss.closeSubPath();
+    juce::ColourGradient gl (juce::Colours::white.withAlpha (0.055f), r.getX(), r.getY(),
+                             juce::Colours::white.withAlpha (0.0f), r.getX(), r.getY() + r.getHeight() * 0.5f, false);
+    g.saveState();
+    g.reduceClipRegion (gloss);
+    g.setGradientFill (gl);
+    g.fillRoundedRectangle (r, rad);
+    g.restoreState();
+    // edges: dark top lip, light bottom lip
+    g.setColour (juce::Colour (0xff000000));
+    g.drawRoundedRectangle (r.reduced (0.5f * scale), rad, 1.0f * scale);
+    g.setColour (juce::Colours::white.withAlpha (0.10f));
+    g.drawLine (r.getX() + rad, r.getBottom() + 0.8f * scale, r.getRight() - rad, r.getBottom() + 0.8f * scale, 0.8f * scale);
+}
+
 void SevenSegment::drawDigit (juce::Graphics& g, juce::Rectangle<float> cell, uint8_t mask, bool dot, float scale)
 {
-    // segment geometry in a 48 x 72 digit box (panel px), slanted like the hardware
-    const float w = cell.getWidth(), h = cell.getHeight();
-    const float t = w * 0.17f;          // thickness
-    const float gap = t * 0.12f;
-    const float x0 = cell.getX(), y0 = cell.getY();
-    const float slant = 0.12f;          // horizontal shift per unit height
+    // classic 0.56" style LED digit: slim segments, slight italic, decimal point at the lower right
+    const float h = cell.getHeight() * 0.94f;
+    const float w = cell.getWidth() * 0.78f;          // digit body; the rest of the cell holds the dot
+    const float t = w * 0.175f;                       // segment thickness
+    const float gap = t * 0.16f;
+    const float x0 = cell.getX() + cell.getWidth() * 0.04f, y0 = cell.getY() + (cell.getHeight() - h) * 0.5f;
+    const float slant = 0.07f;
 
     auto P = [&] (float x, float y) {
-        // y measured from top; slant to the right at the top
-        return juce::Point<float> (x0 + x + (h - y) * slant - h * slant * 0.5f, y0 + y);
+        return juce::Point<float> (x0 + x + (h - y) * slant, y0 + y);
     };
-    const float L = t * 0.5f, R = w - t * 0.5f - h * slant * 0.5f * 0.0f;
+    const float L = t * 0.5f, R = w - t * 0.5f - h * slant;
     const float top = t * 0.5f, mid = h * 0.5f, bot = h - t * 0.5f;
-    const float wR = R;
 
     auto hseg = [&] (float y, float xa, float xb) {
         juce::Path p;
@@ -94,18 +124,18 @@ void SevenSegment::drawDigit (juce::Graphics& g, juce::Rectangle<float> cell, ui
     };
 
     juce::Path segs[7] = {
-        hseg (top, L, wR),        // a
-        vseg (wR, top, mid),      // b
-        vseg (wR, mid, bot),      // c
-        hseg (bot, L, wR),        // d
-        vseg (L, mid, bot),       // e
-        vseg (L, top, mid),       // f
-        hseg (mid, L, wR),        // g
+        hseg (top, L, R),        // a
+        vseg (R, top, mid),      // b
+        vseg (R, mid, bot),      // c
+        hseg (bot, L, R),        // d
+        vseg (L, mid, bot),      // e
+        vseg (L, top, mid),      // f
+        hseg (mid, L, R),        // g
     };
 
-    const juce::Colour unlit (0xff2a0b09);
-    const juce::Colour lit (0xffff2a22);
-    const juce::Colour core (0xffff8a70);
+    const juce::Colour unlit (0xff2a0c0b);
+    const juce::Colour lit (0xffff2b1c);
+    const juce::Colour core (0xffffa080);
 
     for (int i = 0; i < 7; ++i)
     {
@@ -113,14 +143,14 @@ void SevenSegment::drawDigit (juce::Graphics& g, juce::Rectangle<float> cell, ui
         g.setColour (unlit);
         g.fillPath (segs[i]);
     }
-    // glow
+    // soft bloom behind the lit segments
     for (int i = 0; i < 7; ++i)
     {
         if (! (mask & (1 << i))) continue;
         for (int k = 3; k >= 1; --k)
         {
-            g.setColour (lit.withAlpha (0.09f));
-            g.strokePath (segs[i], juce::PathStrokeType (t * 0.55f * (float) k));
+            g.setColour (lit.withAlpha (0.07f));
+            g.strokePath (segs[i], juce::PathStrokeType (t * 0.5f * (float) k, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
     }
     for (int i = 0; i < 7; ++i)
@@ -128,16 +158,17 @@ void SevenSegment::drawDigit (juce::Graphics& g, juce::Rectangle<float> cell, ui
         if (! (mask & (1 << i))) continue;
         g.setColour (lit);
         g.fillPath (segs[i]);
-        g.setColour (core.withAlpha (0.35f));
-        g.strokePath (segs[i], juce::PathStrokeType (std::max (0.6f, t * 0.12f)));
+        g.setColour (core.withAlpha (0.30f));
+        g.strokePath (segs[i], juce::PathStrokeType (std::max (0.5f, t * 0.10f)));
     }
-    // decimal point
-    auto dp = P (w + t * 0.35f, bot);
-    juce::Rectangle<float> d (dp.x - t * 0.45f, dp.y - t * 0.45f, t * 0.9f, t * 0.9f);
+    // decimal point (the "dots")
+    const float dr = t * 0.5f;
+    auto dp = P (w - h * slant + dr * 0.9f, bot);
+    juce::Rectangle<float> d (dp.x - dr, dp.y - dr, dr * 2.0f, dr * 2.0f);
     if (dot)
     {
-        g.setColour (lit.withAlpha (0.2f));
-        g.fillEllipse (d.expanded (t * 0.5f));
+        g.setColour (lit.withAlpha (0.18f));
+        g.fillEllipse (d.expanded (t * 0.45f));
         g.setColour (lit);
     }
     else

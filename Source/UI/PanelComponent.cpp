@@ -65,6 +65,8 @@ void PanelComponent::loadAssets()
     knobCell = (float) (double) ks.getProperty ("cell", 150);
 
     auto d = json["display"];
+    if (auto* dr = d["rect"].getArray(); dr != nullptr && dr->size() == 4)
+        displayRect = juce::Rectangle<float>::leftTopRightBottom ((float) (*dr)[0], (float) (*dr)[1], (float) (*dr)[2], (float) (*dr)[3]);
     if (auto* digits = d["digits"].getArray())
         for (auto& r : *digits)
             digitRects.push_back (juce::Rectangle<float>::leftTopRightBottom ((float) r[0], (float) r[1], (float) r[2], (float) r[3]));
@@ -135,6 +137,8 @@ void PanelComponent::drawDisplay (juce::Graphics& g)
     const auto now = juce::Time::getMillisecondCounter();
     const bool dotsOn = ! d.dotsBlink || (now / 220) % 2 == 0;
     const bool textOn = ! d.textBlink || (now / 300) % 2 == 0;
+    if (! displayRect.isEmpty())
+        SevenSegment::drawWindow (g, toScreen (displayRect), scale());
     for (size_t i = 0; i < digitRects.size() && i < 3; ++i)
     {
         uint8_t mask = textOn ? SevenSegment::maskFor (d.text[i]) : (uint8_t) 0;
@@ -215,6 +219,7 @@ void PanelComponent::timerCallback()
         shownPeak = pk;
         juce::Rectangle<float> area (digitRects.empty() ? juce::Rectangle<float>() : digitRects.front());
         for (auto& r : digitRects) area = area.getUnion (r);
+        if (! displayRect.isEmpty()) area = area.getUnion (displayRect);
         repaint (dirty (area.expanded (14)));
         repaint (dirty (juce::Rectangle<float> (peakR * 8, peakR * 8).withCentre (peakPos)));
     }

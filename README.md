@@ -97,6 +97,18 @@ Banke A/B (interna memorija), postavke zvučne kartice i veličina prozora sprem
 **Tvornički sadržaj:** banka A ima sintetizirane bubnjeve i loop, pattern A1 je demo na 90 BPM
 (`PATTERN SELECT` → pad 1).
 
+**Snimanje patterna (kao u priručniku, str. 44–46):**
+
+1. `PATTERN SELECT` (svijetli, displej „Ptn”) → `REC` (svijetli, trepću prazni padovi, kreće metronom)
+2. pad za pattern (pad svijetli, `REC` trepće); po želji odaberi banku patterna tipkama A–D
+3. postavke prije ili tijekom snimanja:
+   `START/END/LEVEL` + CTRL 3 = glasnoća metronoma,
+   `TIME/BPM` + CTRL 2 = tempo 40–200 (**ulijevo brže, udesno sporije**, kao na originalu),
+   `LENGTH` + CTRL 3 = duljina 1–99 taktova, `QUANTIZE` + CTRL 3 = oFF / 4 / 8 / 8-3 / 16
+4. `REC` → jedan takt odbrojavanja „-4, -3, -2, -1”, zatim snimanje; displej pokazuje takt.dobu (npr. „2.3”)
+5. snimanje se vrti u petlji (overdub); `DEL` → „ErS”: drži pad da obrišeš njegove udarce (točkice trepću)
+6. `REC` → točkice trepću dok se pattern sprema
+
 ## Izgradnja
 
 Potrebno: CMake ≥ 3.22, C++20 prevoditelj, JUCE 9 (preuzima se automatski).

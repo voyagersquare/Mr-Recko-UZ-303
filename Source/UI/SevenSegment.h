@@ -8,6 +8,8 @@ struct SevenSegment
 {
     static uint8_t maskFor (char c);
     // rect = one digit cell (in component coordinates); lit/unlit/dot
+    // the smoked filter window the digits sit behind (component coordinates)
+    static void drawWindow (juce::Graphics& g, juce::Rectangle<float> r, float scale);
     static void drawDigit (juce::Graphics& g, juce::Rectangle<float> cell, uint8_t mask, bool dot, float scale);
 };
 } // namespace uz

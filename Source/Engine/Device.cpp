@@ -204,18 +204,21 @@ juce::String Device::idleText()
             if (lengthOn) return juce::String (recWork.bars).paddedLeft (' ', 3);
             if (quantizeOn) return quantizeText (recWork.quantize);
             if (startEndLevelOn) return juce::String ((int) std::lround (metroLevel * 127)).paddedLeft (' ', 3);
-            return bpmText (currentTempo());
+            if (timeBpmOn) return tempoSynced ? juce::String ("---") : bpmText (currentTempo());
+            return "Ptn";   // [PATTERN SELECT] stays lit: "Ptn" until an edit button is pressed
         case Mode::PatCountIn:
         {
-            int beat = 4 - countInTicks / kPPQ;
-            return "-" + juce::String (std::clamp (5 - beat, 1, 4)) + " ";
+            // manual p.45: countdown "-4, -3, -2, -1", one count per beat
+            const int count = 4 - std::clamp ((int) (seqTick / kPPQ), 0, 3);
+            return " -" + juce::String (count);
         }
         case Mode::PatRecording:
         {
             if (erasing) return "ErS";
             if (lengthOn) return juce::String (recWork.bars).paddedLeft (' ', 3);
             if (quantizeOn) return quantizeText (recWork.quantize);
-            if (timeBpmOn) return bpmText (currentTempo());
+            if (startEndLevelOn) return juce::String ((int) std::lround (metroLevel * 127)).paddedLeft (' ', 3);
+            if (timeBpmOn) return tempoSynced ? juce::String ("---") : bpmText (currentTempo());
             int t = (int) seqTick;
             int bar = t / (4 * kPPQ) + 1;
             int beat = (t / kPPQ) % 4 + 1;
@@ -227,7 +230,8 @@ juce::String Device::idleText()
     }
     if (patternSelect)
     {
-        if (timeBpmOn) return bpmText (currentTempo());
+        // manual p.43: "---" while the pattern tempo follows a MIDI sequencer
+        if (timeBpmOn) return tempoSynced ? juce::String ("---") : bpmText (currentTempo());
         return "Ptn";
     }
     if (startEndLevelOn)
@@ -534,6 +538,7 @@ void Device::doPress (Btn b)
                     break;
                 }
                 case Mode::PatRecArmed:
+                    tempUntil = 0;   // the countdown must be visible at once
                     mode = Mode::PatCountIn;
                     countInTicks = 4 * kPPQ;
                     seqTick = 0;
@@ -679,6 +684,7 @@ void Device::doPress (Btn b)
 
         case Btn::StartEndLevel:
         {
+            tempUntil = 0;
             if (resMode || mode == Mode::Recording || mode == Mode::AutoReady) break;
             startEndLevelOn = ! startEndLevelOn;
             if (startEndLevelOn)
@@ -694,6 +700,7 @@ void Device::doPress (Btn b)
 
         case Btn::TimeBpm:
         {
+            tempUntil = 0;
             if (resMode || mode == Mode::Recording) break;
             timeBpmOn = ! timeBpmOn;
             if (timeBpmOn)
@@ -708,10 +715,12 @@ void Device::doPress (Btn b)
         }
 
         case Btn::Length:
+            if (patMode) tempUntil = 0;
             if (patMode) { lengthOn = ! lengthOn; if (lengthOn) quantizeOn = startEndLevelOn = timeBpmOn = false; }
             break;
 
         case Btn::Quantize:
+            if (patMode) tempUntil = 0;
             if (patMode) { quantizeOn = ! quantizeOn; if (quantizeOn) lengthOn = startEndLevelOn = timeBpmOn = false; }
             break;
 
@@ -728,6 +737,7 @@ void Device::doPress (Btn b)
                 double interval = (double) (last - first) / 3.0 / sr;
                 double bpm = juce::jlimit (40.0, 200.0, 60.0 / std::max (0.05, interval));
                 bpm = std::round (bpm);
+                if ((patternSelect || patMode) && tempoSynced) { showTemp ("---", 1.5); break; }
                 if (patternSelect || patMode) patternBpm = bpm;
                 else if (recMode) recPresetBpm = bpm;
                 else if (auto* s = currentSample())
@@ -1213,7 +1223,9 @@ void Device::knobMoved (int k, float v, float old)
     const bool patMode = mode == Mode::PatRecStandby || mode == Mode::PatRecArmed || mode == Mode::PatCountIn
                          || mode == Mode::PatRecording;
     auto setPatternBpm = [this] (float val) {
-        double b = 40.0 + val * 160.0;
+        if (tempoSynced) { showTemp ("---", 1.0); return; }
+        // manual p.43: "Turn the knob to the left to increase the BPM ... to the right to decrease"
+        double b = 40.0 + (1.0 - val) * 160.0;
         if (b < 60 || (b >= 160 && b < 180)) b = 2.0 * std::round (b / 2.0);
         else if (b >= 180)
         {
@@ -1221,8 +1233,7 @@ void Device::knobMoved (int k, float v, float old)
             b = steps[std::clamp ((int) std::lround ((b - 180.0) / 20.0 * 6.0), 0, 6)];
         }
         else b = std::round (b);
-        patternBpm = b;
-        showTemp (bpmText (b), 1.0);
+        patternBpm = b;   // shown live by idleText() while [TIME/BPM] is lit
     };
     if (patMode)
     {
@@ -1829,7 +1840,8 @@ void Device::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& m
     if (booting && clock >= bootUntil) booting = false;
 
     // ---- host sync (stands in for MIDI clock) ----
-    if (midiSync != 2 && hostPlaying && hostBpm > 0)
+    tempoSynced = midiSync != 2 && hostPlaying && hostBpm > 0;
+    if (tempoSynced)
         patternBpm = juce::jlimit (40.0, 200.0, hostBpm);
     if (midiSync == 0)
     {
@@ -2057,7 +2069,9 @@ void Device::computeLeds (std::array<Led, kNumBtns>& L)
 
     const bool patMode = mode == Mode::PatRecStandby || mode == Mode::PatRecArmed || mode == Mode::PatCountIn
                          || mode == Mode::PatRecording;
-    const int bankShown = (patternSelect || mode == Mode::PatRecStandby || mode == Mode::PatRecArmed) ? patternBank : sampleBank;
+    // while a take runs the BANK buttons switch sample banks (manual p.45 step 15)
+    const bool takeRunning = mode == Mode::PatCountIn || mode == Mode::PatRecording;
+    const int bankShown = (! takeRunning && (patternSelect || mode == Mode::PatRecStandby || mode == Mode::PatRecArmed)) ? patternBank : sampleBank;
 
     // banks
     for (int b = 0; b < 4; ++b)
@@ -2284,6 +2298,8 @@ void Device::publish()
     else if (mode == Mode::Busy) { t = "   "; dotsBlink = true; }
     else if (clock < tempUntil) t = tempText;
     else t = idleText();
+    // manual p.46: "The dots in the display blink while the pad is held down" (erase)
+    if (mode == Mode::PatRecording && erasing && erasingTarget >= 0) dotsBlink = true;
     if (mode == Mode::MidiSyncSet || mode == Mode::PowerOnInit) textBlink = false;
 
     // parse "S.SV" style dots

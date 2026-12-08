@@ -327,6 +327,7 @@ private:
     std::array<bool, 33> recHeld {};
     int specifiedPattern = -1;    // REMAIN + pad (MIDI sync)
     bool hostWasPlaying = false;
+    bool tempoSynced = false;      // pattern tempo follows MIDI clock / host
 
     // del/exchange/format/backup
     int selSlotA = -1, selSlotB = -1, selBank = -1, selArea = -1;

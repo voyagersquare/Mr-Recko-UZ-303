@@ -206,6 +206,85 @@ int main()
                                      : "LENGTH set after choosing the pad is kept (4 bars)");
         r.run (0.5);
     }
+    // ---- pattern recording, step by step as in the owner's manual (p.44-46) ----------
+    {
+        r.tap (Btn::Cancel);
+        r.tap (Btn::Cancel);
+        if (r.dev.getLed (Btn::PatternSelect) == Led::Off) r.tap (Btn::PatternSelect);
+        check (disp (r.dev) == "Ptn", "PATTERN SELECT lit: display shows \"Ptn\"");
+        r.tap (Btn::Rec);
+        check (r.dev.getLed (Btn::Rec) == Led::On && disp (r.dev) == "Ptn", "REC: recording standby, REC lit");
+        check (r.dev.getLed (Btn::Pad5) == Led::Blink, "standby: pads without a pattern blink");
+        r.tap (Btn::Pad5);
+        check (r.dev.getLed (Btn::Rec) == Led::Blink && r.dev.getLed (Btn::Pad5) == Led::On, "pad chosen: pad lit, REC blinks");
+
+        r.tap (Btn::TimeBpm);
+        r.dev.setKnob (KCtrl2, 0.0f); r.run (0.02);
+        const juce::String left = disp (r.dev);
+        r.dev.setKnob (KCtrl2, 1.0f); r.run (0.02);
+        const juce::String right = disp (r.dev);
+        r.dev.setKnob (KCtrl2, 0.5f); r.run (0.02);
+        const juce::String mid = disp (r.dev);
+        std::printf ("BPM knob: left '%s', right '%s', centre '%s'\n", left.toRawUTF8(), right.toRawUTF8(), mid.toRawUTF8());
+        check (left == "200" && right == " 40" && mid == "120", "CTRL 2: left = faster, right = slower (40-200)");
+        r.tap (Btn::TimeBpm);
+        check (disp (r.dev) == "Ptn", "TIME/BPM off: back to \"Ptn\"");
+
+        r.tap (Btn::Quantize);
+        r.dev.setKnob (KCtrl3, 0.25f); r.run (0.02);
+        check (disp (r.dev) == "  4", "QUANTIZE: \"4\" = quarter notes");
+        r.tap (Btn::Length);
+        check (r.dev.getLed (Btn::Quantize) == Led::Off && r.dev.getLed (Btn::Length) == Led::On, "LENGTH and QUANTIZE exclude each other");
+        r.dev.setKnob (KCtrl3, 1.0f / 40.0f); r.run (0.02);
+        check (disp (r.dev) == "  2", "LENGTH: 2 measures");
+        r.tap (Btn::Length);
+
+        r.dev.press (Btn::Rec); r.dev.release (Btn::Rec);
+        r.run (0.05);
+        const juce::String c1 = disp (r.dev);
+        r.run (0.5);
+        const juce::String c2 = disp (r.dev);
+        r.run (0.5);
+        const juce::String c3 = disp (r.dev);
+        r.run (0.5);
+        const juce::String c4 = disp (r.dev);
+        std::printf ("count-in: '%s' '%s' '%s' '%s'\n", c1.toRawUTF8(), c2.toRawUTF8(), c3.toRawUTF8(), c4.toRawUTF8());
+        check (c1 == " -4" && c2 == " -3" && c3 == " -2" && c4 == " -1", "count-in shows -4, -3, -2, -1 on the beats");
+        check (r.dev.getLed (Btn::Rec) == Led::On, "REC lit steadily while counting / recording");
+        r.run (0.5);
+        const juce::String m1 = disp (r.dev);
+        r.run (0.55);
+        const juce::String m2 = disp (r.dev);
+        r.run (2.0);
+        const juce::String m3 = disp (r.dev);
+        std::printf ("recording: '%s' '%s' '%s'\n", m1.toRawUTF8(), m2.toRawUTF8(), m3.toRawUTF8());
+        check (m1 == " 1.1" && m2 == " 1.2" && m3 == " 2.2", "recording shows measure.beat");
+        r.tap (Btn::Pad1);
+        r.run (2.0);
+        check (disp (r.dev).startsWith (" 1."), "loop recording returns to measure 1 after LENGTH");
+        r.tap (Btn::BankB);
+        check (r.dev.getLed (Btn::BankB) == Led::On, "BANK buttons switch sample banks during recording");
+        r.tap (Btn::BankA);
+
+        r.tap (Btn::Del);
+        check (disp (r.dev) == "ErS" && r.dev.getLed (Btn::Del) == Led::On, "DEL while recording: \"ErS\"");
+        r.dev.press (Btn::Pad1);
+        r.run (0.1);
+        check (r.dev.getDisplay().dotsBlink, "erase: dots blink while the pad is held");
+        r.dev.release (Btn::Pad1);
+        r.run (0.05);
+        check (! r.dev.getDisplay().dotsBlink, "erase: dots stop when the pad is released");
+        r.tap (Btn::Del);
+        check (disp (r.dev) != "ErS", "DEL again: back to normal recording");
+        r.tap (Btn::Pad2);
+        r.run (0.5);
+
+        r.tap (Btn::Rec);
+        check (r.dev.getDisplay().dotsBlink, "REC: dots blink while the pattern is written");
+        r.run (1.0);
+        check (disp (r.dev) == "Ptn" && r.dev.getPatternBars (4) == 2, "pattern A5 stored with 2 measures");
+    }
+
     r.tap (Btn::Cancel);
     if (r.dev.getLed (Btn::PatternSelect) != Led::Off) r.tap (Btn::PatternSelect);
     r.run (0.5);
