@@ -627,8 +627,8 @@ def build_knob(coll, loc=(0, 0, 0)):
         (Ct * 0.98, H - 0.8), (Ct, H - 0.3), (Ct * 0.97, H + 0.25), (Ct * 0.9, H + 0.55), (Ct * 0.7, H + 0.75),
         (0, H + 0.85)], coll, black))
     # cream pointer insert: a short cylinder, off-centre toward the pointer, standing proud
-    ins_r = C * 0.58
-    ins_y = C * 0.33
+    ins_r = C * 0.29
+    ins_y = C * 0.5
     parts.append(prism("KnobInsert", cylinder_pts(ins_r, 64, 0, ins_y), H - 0.5, H + 1.7, coll, white,
                        bevel=0.35, bevel_seg=4))
     # white line on the skirt (dish) from the column to the rim
