@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "App/MidiMapping.h"
 #include "Engine/Device.h"
 
 using namespace uz;
@@ -529,6 +530,153 @@ int main()
         r2.dev.release (Btn::Pad5);
         check (imp > 0.05f, "imported sample plays");
         f.deleteFile();
+    }
+
+    // ---- project file: save, gzip round trip, open in a fresh unit ----------------------
+    {
+        auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory);
+        auto projFile = tmp.getChildFile ("uz303-test.uz303");
+        {
+            auto tree = r2.dev.saveProject();
+            projFile.deleteFile();
+            juce::FileOutputStream fos (projFile);
+            juce::GZIPCompressorOutputStream gz (fos, 6);
+            tree.writeToStream (gz);
+        }
+        juce::ValueTree loaded;
+        {
+            juce::FileInputStream fis (projFile);
+            juce::GZIPDecompressorInputStream gz (fis);
+            loaded = juce::ValueTree::readFromStream (gz);
+        }
+        std::printf ("project file %lld bytes\n", (long long) projFile.getSize());
+        Rig r5;
+        r5.run (2.0);
+        auto cardDir = tmp.getChildFile ("uz303-test-project-card");
+        check (r5.dev.loadProject (loaded, cardDir), "project opens");
+        r5.run (0.3);
+        r5.tap (Btn::BankB);
+        r5.dev.press (Btn::Pad1);
+        const float b1 = r5.run (0.4);
+        r5.dev.release (Btn::Pad1);
+        r5.run (1.0);
+        r5.tap (Btn::BankC);
+        r5.dev.press (Btn::Pad5);
+        const float c5 = r5.run (0.3);
+        r5.dev.release (Btn::Pad5);
+        check (b1 > 0.02f && c5 > 0.05f, "project restores internal bank B and card bank C");
+        check (cardDir.getChildFile ("sample_20.xml").existsAsFile(), "project card unpacked into its own folder");
+
+        auto wavOut = tmp.getChildFile ("uz303-export.wav");
+        check (r5.dev.exportSample (20, wavOut), "Save as: current sample exported as WAV");
+        juce::AudioFormatManager fm;
+        fm.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (wavOut));
+        const double secs = rd != nullptr ? (double) rd->lengthInSamples / rd->sampleRate : 0.0;
+        std::printf ("exported %.3f s\n", secs);
+        check (std::abs (secs - 0.5) < 0.01, "exported WAV has the sample's length (0.5 s)");
+        rd.reset();
+        wavOut.deleteFile();
+        projFile.deleteFile();
+        cardDir.deleteRecursively();
+    }
+
+    // ---- MIDI controllers: profiles, MPC Studio MK2, MIDI Learn ------------------------
+    {
+        std::printf ("MIDI controllers\n");
+        Rig r6;
+        r6.run (2.0);
+        MidiMapper mm (r6.dev);
+        check (mm.autoProfileFor ("MPC Studio mk2 Public") == "mpcstudio2", "MPC Studio MK2 recognised by its port name");
+        check (mm.autoProfileFor ("Akai MPD26") == "mpd26", "MPD26 recognised");
+        check (mm.autoProfileFor ("MPD218") == "pads4x4" && mm.autoProfileFor ("MPK mini 3") == "pads2x4",
+               "other pad controllers get a generic pad profile");
+        check (mm.autoProfileFor ("USB MIDI Keyboard") == "sp303", "unknown controller = original SP-303 MIDI");
+        check (! mm.handle ("USB MIDI Keyboard", juce::MidiMessage::noteOn (1, 36, (juce::uint8) 100)),
+               "SP-303 profile passes notes on to the unit's MIDI IN");
+
+        const juce::String mpc = "MPC Studio mk2 Public";
+        // Pad Bank C button = note 37 on channel 1
+        mm.handle (mpc, juce::MidiMessage::noteOn (1, 37, (juce::uint8) 127));
+        r6.run (0.05);
+        mm.handle (mpc, juce::MidiMessage::noteOff (1, 37));
+        r6.run (0.05);
+        check (r6.dev.getSampleBank() == 2, "MPC: PAD BANK C button selects bank C");
+        mm.handle (mpc, juce::MidiMessage::noteOn (1, 35, (juce::uint8) 127));
+        r6.run (0.05);
+        mm.handle (mpc, juce::MidiMessage::noteOff (1, 35));
+        r6.run (0.05);
+        // pad 13 (top left, note 49 on the pad channel) = UZ pad 1
+        mm.handle (mpc, juce::MidiMessage::noteOn (10, 49, (juce::uint8) 120));
+        const float mp = r6.run (0.3);
+        check (r6.dev.isPressed (Btn::Pad1), "MPC: top-left pad holds UZ pad 1");
+        mm.handle (mpc, juce::MidiMessage::noteOff (10, 49));
+        r6.run (0.5);
+        check (mp > 0.02f && ! r6.dev.isPressed (Btn::Pad1), "MPC: pad plays A-1 and releases");
+        // same note number on the pad channel vs. the button channel
+        mm.handle (mpc, juce::MidiMessage::noteOn (10, 37, (juce::uint8) 100));
+        check (r6.dev.isPressed (Btn::Hold), "MPC: pad 1 (note 37, pad channel) = HOLD, not BANK C");
+        mm.handle (mpc, juce::MidiMessage::noteOff (10, 37));
+        check (mm.handle (mpc, juce::MidiMessage::noteOn (1, 111, (juce::uint8) 127)),
+               "MPC: unused controls never reach the SP-303 note map");
+
+        // < > choose the knob, the jog wheel turns it
+        mm.handle (mpc, juce::MidiMessage::noteOn (1, 69, (juce::uint8) 127));   // >  : CTRL 2
+        mm.handle (mpc, juce::MidiMessage::noteOff (1, 69));
+        r6.dev.setKnob (KCtrl2, 0.5f);
+        for (int i = 0; i < 5; ++i) mm.handle (mpc, juce::MidiMessage::controllerEvent (1, 100, 1));
+        const float k2 = r6.dev.getKnob (KCtrl2);
+        for (int i = 0; i < 2; ++i) mm.handle (mpc, juce::MidiMessage::controllerEvent (1, 100, 127));
+        const float k2b = r6.dev.getKnob (KCtrl2);
+        std::printf ("jog: CTRL 2 0.500 -> %.4f -> %.4f\n", k2, k2b);
+        check (std::abs (k2 - (0.5f + 5.0f / 127.0f)) < 1e-3f && std::abs (k2b - (0.5f + 3.0f / 127.0f)) < 1e-3f,
+               "MPC: jog wheel steps the chosen knob");
+
+        // LED feedback
+        std::vector<juce::MidiMessage> fb;
+        mm.collectFeedback (mpc, fb, true);
+        int ccs = 0, sysex = 0;
+        bool bankALit = false;
+        for (auto& m : fb)
+        {
+            if (m.isController()) { ++ccs; if (m.getControllerNumber() == 35 && m.getControllerValue() == 3) bankALit = true; }
+            if (m.isSysEx()) ++sysex;
+        }
+        std::printf ("LED feedback: %d CC, %d sysex\n", ccs, sysex);
+        check (ccs >= 25 && sysex == 16 && bankALit, "MPC: button LEDs + 16 RGB pads, BANK A lit");
+        fb.clear();
+        mm.collectFeedback (mpc, fb, false);
+        check (fb.empty() || fb.size() < 4, "MPC: only changed LEDs are sent again");
+
+        // MIDI Learn: a button and an encoder on an unknown controller
+        const juce::String foo = "Some Controller";
+        mm.startLearnButton (Btn::Rec);
+        check (mm.handle (foo, juce::MidiMessage::noteOn (3, 60, (juce::uint8) 90)), "learn: note taken");
+        check (mm.learnedCount (foo) == 1 && ! mm.isLearning(), "learn: binding stored, learning ends");
+        mm.handle (foo, juce::MidiMessage::noteOn (3, 60, (juce::uint8) 90));
+        check (r6.dev.isPressed (Btn::Rec), "learned note presses REC");
+        mm.handle (foo, juce::MidiMessage::noteOff (3, 60));
+        check (! r6.dev.isPressed (Btn::Rec), "learned note releases REC");
+        r6.tap (Btn::Cancel);
+        r6.run (0.3);
+
+        mm.startLearnKnob (KCtrl3);
+        mm.handle (foo, juce::MidiMessage::controllerEvent (3, 21, 65));
+        r6.dev.setKnob (KCtrl3, 0.5f);
+        for (int i = 0; i < 3; ++i) mm.handle (foo, juce::MidiMessage::controllerEvent (3, 21, 65));
+        const float k3 = r6.dev.getKnob (KCtrl3);
+        mm.handle (foo, juce::MidiMessage::controllerEvent (3, 21, 66));
+        const float k3b = r6.dev.getKnob (KCtrl3);
+        std::printf ("learned encoder: CTRL 3 -> %.4f -> %.4f\n", k3, k3b);
+        check (k3b > k3 + 1.5f / 127.0f && k3b < 0.6f, "learned encoder recognised as relative (offset 64)");
+
+        auto saved = mm.toTree();
+        MidiMapper mm2 (r6.dev);
+        mm2.fromTree (saved);
+        mm2.setOverride ("MPD218", "mpd26");
+        check (mm2.learnedCount (foo) == 2 && mm2.profileFor ("MPD218") == "mpd26", "learned controls survive save / load");
+        mm2.clearLearned (foo);
+        check (mm2.learnedCount (foo) == 0, "clear learned controls");
     }
 
     juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("uz303-test-card").deleteRecursively();

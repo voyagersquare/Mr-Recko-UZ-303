@@ -1,5 +1,7 @@
 #include "MainComponent.h"
 
+#include <set>
+
 using namespace uz;
 
 namespace
@@ -16,10 +18,20 @@ enum MenuIds
     idSrcPc,
     idSrcBoth,
     idMarkSnap,
+    idMidiSettings,
+    idOpen,
+    idSave,
+    idSaveAs,
+    idSaveSample,
+    idClearRecent,
+    idMidiLearn,
     idScaleBase = 100,
     idHelp = 200,
-    idAbout
+    idAbout,
+    idRecentBase = 300
 };
+
+const char* kProjectExt = ".uz303";
 
 const float scales[] = { 0.5f, 0.65f, 0.8f, 1.0f, 1.25f, 1.5f };
 } // namespace
@@ -56,6 +68,12 @@ MainComponent::MainComponent()
             if (auto* a = xml->getChildByName ("DEVICESETUP")) audioState = std::make_unique<juce::XmlElement> (*a);
             for (auto* m : xml->getChildWithTagNameIterator ("KNOWNMIDI"))
                 openedMidiInputs.add (m->getStringAttribute ("id"));
+            recentProjects.setMaxNumberOfItems (10);
+            recentProjects.restoreFromString (xml->getStringAttribute ("recentProjects"));
+            if (auto* mm = xml->getChildByName ("MIDIMAP")) mapper.fromTree (juce::ValueTree::fromXml (*mm));
+            const auto last = xml->getStringAttribute ("project");
+            if (last.isNotEmpty() && juce::File::isAbsolutePath (last) && juce::File (last).existsAsFile())
+                currentProject = juce::File (last);
         }
     }
 
@@ -67,7 +85,22 @@ MainComponent::MainComponent()
     deviceManager.addMidiInputDeviceCallback ({}, this);
     deviceManager.addChangeListener (this);
     enableAllMidiInputs();
-    startTimer (1000); // hot-plugged MIDI ports, PC capture status
+
+    // MIDI Learn: the panel picks the control, the next note / CC from a controller binds to it
+    panel.onLearnButton = [this] (Btn b) { mapper.startLearnButton (b); if (midiWindow) midiWindow->content().setLearnStatus ({}); };
+    panel.onLearnKnob = [this] (int k) { mapper.startLearnKnob (k); if (midiWindow) midiWindow->content().setLearnStatus ({}); };
+    mapper.onLearned = [this] (const juce::String& msg)
+    {
+        juce::MessageManager::callAsync ([this, msg]
+        {
+            panel.clearLearnTarget();
+            if (midiWindow) midiWindow->content().setLearnStatus (juce::String::fromUTF8 ("Naučeno: ") + msg);
+            saveState();
+        });
+    };
+
+    updateLedOutputs();
+    startTimer (50); // controller LEDs; every second: hot-plugged MIDI ports, PC capture status
     setInputSource (inputSource.load());
 
     setSize (sizeForScale (panelScale).x, sizeForScale (panelScale).y);
@@ -76,6 +109,17 @@ MainComponent::MainComponent()
 MainComponent::~MainComponent()
 {
     saveState();
+    mapper.onLearned = nullptr;
+    midiWindow = nullptr;
+    audioWindow = nullptr;
+    for (auto& o : ledOuts)   // controller LEDs off on exit
+        if (o.second != nullptr)
+        {
+            std::vector<juce::MidiMessage> msgs;
+            mapper.collectFeedback (o.first, msgs, true, true);
+            for (auto& m : msgs) o.second->sendMessageNow (m);
+        }
+    ledOuts.clear();
     pcCapture.stop();
     deviceManager.removeChangeListener (this);
     deviceManager.removeMidiInputDeviceCallback ({}, this);
@@ -110,6 +154,9 @@ void MainComponent::saveState()
     xml.setAttribute ("markSnap", device.getMarkSnap());
     if (auto a = deviceManager.createStateXml()) xml.addChildElement (a.release());
     for (auto& id : openedMidiInputs) xml.createNewChildElement ("KNOWNMIDI")->setAttribute ("id", id);
+    xml.setAttribute ("recentProjects", recentProjects.toString());
+    xml.setAttribute ("project", currentProject.getFullPathName());
+    if (auto mm = mapper.toTree().createXml()) xml.addChildElement (mm.release());
     xml.writeTo (stateDir().getChildFile ("settings.xml"));
 }
 
@@ -251,6 +298,8 @@ void MainComponent::handleIncomingMidiMessage (juce::MidiInput* source, const ju
         return;
     }
     if (m.isActiveSense() || m.isSysEx()) return;
+    // controller profiles / MIDI Learn first; whatever they don't use is the unit's MIDI IN
+    if (source != nullptr && mapper.handle (source->getName(), m)) return;
     midiCollector.addMessageToQueue (m);
 }
 
@@ -268,7 +317,11 @@ void MainComponent::enableAllMidiInputs()
 
 void MainComponent::timerCallback()
 {
+    sendLedFeedback (false);
+    if (++timerTicks % 20 != 0) return;
+    if (timerTicks % 100 == 0) sendLedFeedback (true);   // controller replugged / reset: refresh
     enableAllMidiInputs();
+    updateLedOutputs();
     if (pcCapture.getState() == SystemAudioCapture::State::Failed && ! pcErrorShown)
     {
         pcErrorShown = true;
@@ -300,7 +353,7 @@ void MainComponent::setInputSource (int source)
 // =========================================================================
 juce::StringArray MainComponent::getMenuBarNames()
 {
-    return { juce::String::fromUTF8 ("Uređaj"), "Prikaz", juce::String::fromUTF8 ("Pomoć") };
+    return { "File", juce::String::fromUTF8 ("Uređaj"), "Prikaz", juce::String::fromUTF8 ("Pomoć") };
 }
 
 juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
@@ -308,8 +361,39 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
     juce::PopupMenu m;
     if (index == 0)
     {
-        m.addItem (idAudioSettings, juce::String::fromUTF8 ("Audio i MIDI postavke..."));
+        auto item = [&] (int id, const juce::String& text, const juce::String& key = {}, bool enabled = true)
+        {
+            juce::PopupMenu::Item it (text);
+            it.itemID = id;
+            it.isEnabled = enabled;
+            if (key.isNotEmpty()) it.shortcutKeyDescription = key;
+            m.addItem (it);
+        };
+        item (idOpen, juce::String::fromUTF8 ("Open... (otvori projekt)"), "Ctrl+O");
+        juce::PopupMenu recent;
+        recentProjects.removeNonExistentFiles();
+        recentProjects.createPopupMenuItems (recent, idRecentBase, true, true);
+        if (recentProjects.getNumFiles() > 0)
+        {
+            recent.addSeparator();
+            recent.addItem (idClearRecent, juce::String::fromUTF8 ("Očisti popis"));
+        }
+        m.addSubMenu ("Open recent project", recent, recentProjects.getNumFiles() > 0);
         m.addSeparator();
+        item (idSave, "Save project" + (currentProject != juce::File() ? " (" + currentProject.getFileName() + ")" : juce::String()), "Ctrl+S");
+        item (idSaveAs, "Save project as...", "Ctrl+Shift+S");
+        item (idSaveSample, juce::String::fromUTF8 ("Save as... (trenutni pad kao WAV)"), "Ctrl+E");
+        m.addSeparator();
+        item (idAudioSettings, "Audio settings...");
+        item (idMidiSettings, juce::String::fromUTF8 ("MIDI settings... (kontroleri, MIDI Learn)"));
+        m.addItem (idMidiLearn, "MIDI Learn", true, panel.isLearnMode());
+#if ! JUCE_MAC
+        m.addSeparator();
+        item (idQuit, "Izlaz", "Alt+F4");
+#endif
+    }
+    else if (index == 1)
+    {
         const bool pcOk = SystemAudioCapture::isSupportedPlatform();
         const int src = inputSource.load();
         m.addSectionHeader (juce::String::fromUTF8 ("Ulaz za sempliranje (LINE IN / MIC)"));
@@ -326,12 +410,8 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
         m.addItem (idOpenCard, juce::String::fromUTF8 ("Otvori mapu kartice"));
         m.addSeparator();
         m.addItem (idPower, "POWER (uklj. / isklj.)", true, device.isPowered());
-#if ! JUCE_MAC
-        m.addSeparator();
-        m.addItem (idQuit, "Izlaz");
-#endif
     }
-    else if (index == 1)
+    else if (index == 2)
     {
         for (int i = 0; i < (int) std::size (scales); ++i)
             m.addItem (idScaleBase + i, juce::String (juce::roundToInt (scales[i] * 100)) + " %", true,
@@ -355,9 +435,21 @@ void MainComponent::menuItemSelected (int id, int)
         setPanelScale (s);
         return;
     }
+    if (id >= idRecentBase && id < idRecentBase + 50)
+    {
+        openProject (recentProjects.getFile (id - idRecentBase));
+        return;
+    }
     switch (id)
     {
+        case idOpen: openProjectDialog(); break;
+        case idSave: saveProject(); break;
+        case idSaveAs: saveProjectAs(); break;
+        case idSaveSample: saveSampleAs(); break;
+        case idClearRecent: recentProjects.clear(); saveState(); break;
         case idAudioSettings: showAudioSettings(); break;
+        case idMidiSettings: showMidiSettings(); break;
+        case idMidiLearn: setLearnMode (! panel.isLearnMode()); break;
         case idSrcCard: setInputSource (SourceCard); break;
         case idSrcPc: setInputSource (SourcePc); break;
         case idSrcBoth: setInputSource (SourceBoth); break;
@@ -376,27 +468,276 @@ void MainComponent::menuItemSelected (int id, int)
         case idHelp: showHelp(); break;
         case idAbout:
             juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Mr. Recko UZ-303",
-                juce::String::fromUTF8 ("Emulacija sampler/efekt jedinice iz 2001.\n"
-                                        "Verzija 1.0\n\n"
-                                        "Interna memorija i postavke spremaju se automatski pri izlasku u:\n")
+                juce::String::fromUTF8 ("Emulacija sampler/efekt jedinice iz 2001.\nVerzija ")
+                    + juce::JUCEApplication::getInstance()->getApplicationVersion()
+                    + juce::String::fromUTF8 ("\n\nInterna memorija i postavke spremaju se automatski pri izlasku u:\n")
                     + stateDir().getFullPathName());
             break;
         default: break;
     }
 }
 
+bool MainComponent::keyPressed (const juce::KeyPress& k)
+{
+    const auto mods = k.getModifiers();
+    if (! mods.isCommandDown()) return false;
+    const auto c = juce::CharacterFunctions::toLowerCase ((juce::juce_wchar) k.getKeyCode());
+    if (c == 'o') { openProjectDialog(); return true; }
+    if (c == 's') { if (mods.isShiftDown()) saveProjectAs(); else saveProject(); return true; }
+    if (c == 'e') { saveSampleAs(); return true; }
+    return false;
+}
+
+// =========================================================================
+namespace
+{
+// a window that just closes itself (settings dialogs that are not modal)
+class ToolWindow : public juce::DocumentWindow
+{
+public:
+    ToolWindow (const juce::String& title, juce::Component* content, std::function<void()> closed)
+        : juce::DocumentWindow (title, juce::Colour (0xff2a2a2e), juce::DocumentWindow::closeButton), onClosed (std::move (closed))
+    {
+        setUsingNativeTitleBar (true);
+        setContentOwned (content, true);
+        setResizable (false, false);
+    }
+    void closeButtonPressed() override
+    {
+        if (onClosed) juce::MessageManager::callAsync (onClosed);
+    }
+    std::function<void()> onClosed;
+};
+} // namespace
+
 void MainComponent::showAudioSettings()
 {
-    auto* sel = new juce::AudioDeviceSelectorComponent (deviceManager, 0, 2, 0, 2, true, false, true, false);
-    sel->setSize (520, 460);
-    juce::DialogWindow::LaunchOptions o;
-    o.content.setOwned (sel);
-    o.dialogTitle = juce::String::fromUTF8 ("Audio i MIDI postavke");
-    o.dialogBackgroundColour = juce::Colour (0xff2a2a2e);
-    o.escapeKeyTriggersCloseButton = true;
-    o.useNativeTitleBar = true;
-    o.resizable = false;
-    o.launchAsync();
+    if (audioWindow != nullptr)
+    {
+        audioWindow->toFront (true);
+        return;
+    }
+    // audio only: MIDI inputs and controllers have their own window
+    auto* sel = new juce::AudioDeviceSelectorComponent (deviceManager, 0, 2, 0, 2, false, false, true, false);
+    sel->setSize (540, 420);
+    audioWindow = std::make_unique<ToolWindow> ("Audio settings", sel, [this] { audioWindow = nullptr; saveState(); });
+    audioWindow->centreAroundComponent (this, audioWindow->getWidth(), audioWindow->getHeight());
+    audioWindow->setVisible (true);
+}
+
+void MainComponent::showMidiSettings()
+{
+    if (midiWindow == nullptr)
+    {
+        midiWindow = std::make_unique<MidiSettingsWindow> (deviceManager, mapper);
+        midiWindow->onClose = [this]
+        {
+            juce::MessageManager::callAsync ([this]
+            {
+                setLearnMode (false);
+                midiWindow = nullptr;
+                saveState();
+            });
+        };
+        midiWindow->content().onLearnModeChanged = [this] (bool on) { setLearnMode (on); };
+        midiWindow->content().onChanged = [this] { updateLedOutputs(); saveState(); };
+        midiWindow->content().setLearnActive (panel.isLearnMode());
+        const auto b = getScreenBounds();
+        midiWindow->setTopLeftPosition (std::max (0, b.getRight() - midiWindow->getWidth() - 20), b.getY() + 40);
+        midiWindow->setVisible (true);
+    }
+    midiWindow->toFront (true);
+}
+
+void MainComponent::setLearnMode (bool on)
+{
+    panel.setLearnMode (on);
+    if (! on) mapper.stopLearn();
+    if (midiWindow) midiWindow->content().setLearnActive (on);
+    if (on && midiWindow == nullptr) showMidiSettings();
+}
+
+// ---- controller LEDs (MPC Studio MK2) ---------------------------------------
+void MainComponent::updateLedOutputs()
+{
+    const auto outputs = juce::MidiOutput::getAvailableDevices();
+    std::set<juce::String> wanted;
+    for (auto& in : juce::MidiInput::getAvailableDevices())
+    {
+        if (! deviceManager.isMidiInputDeviceEnabled (in.identifier) || ! mapper.hasFeedback (in.name)) continue;
+        wanted.insert (in.name);
+        if (ledOuts.count (in.name) > 0 && ledOuts[in.name] != nullptr) continue;
+
+        // the output with the same name, else one of the same controller ("Public" port first)
+        const auto profile = mapper.profileFor (in.name);
+        const juce::MidiDeviceInfo* best = nullptr;
+        int bestScore = 0;
+        for (auto& o : outputs)
+        {
+            int score = 0;
+            if (o.name == in.name) score = 100;
+            else if (mapper.autoProfileFor (o.name) == profile && profile != "sp303") score = 10;
+            if (score > 0 && o.name.containsIgnoreCase ("public")) score += 5;
+            if (score > 0 && o.name.containsIgnoreCase ("private")) score -= 5;
+            if (score > bestScore) { bestScore = score; best = &o; }
+        }
+        if (best != nullptr)
+        {
+            ledOuts[in.name] = juce::MidiOutput::openDevice (best->identifier);
+            if (ledOuts[in.name] != nullptr)
+            {
+                std::vector<juce::MidiMessage> msgs;
+                mapper.collectFeedback (in.name, msgs, true);
+                for (auto& msg : msgs) ledOuts[in.name]->sendMessageNow (msg);
+            }
+        }
+    }
+    for (auto it = ledOuts.begin(); it != ledOuts.end();)
+        it = wanted.count (it->first) == 0 ? ledOuts.erase (it) : std::next (it);
+}
+
+void MainComponent::sendLedFeedback (bool force)
+{
+    for (auto& o : ledOuts)
+    {
+        if (o.second == nullptr) continue;
+        std::vector<juce::MidiMessage> msgs;
+        mapper.collectFeedback (o.first, msgs, force);
+        for (auto& msg : msgs) o.second->sendMessageNow (msg);
+    }
+}
+
+// ---- projects ---------------------------------------------------------------
+juce::String MainComponent::getWindowTitle() const
+{
+    juce::String t ("Mr Recko UZ-303");
+    if (currentProject != juce::File()) t << " - " << currentProject.getFileNameWithoutExtension();
+    return t;
+}
+
+void MainComponent::projectChanged()
+{
+    if (currentProject != juce::File()) recentProjects.addFile (currentProject);
+    if (onTitleChanged) onTitleChanged (getWindowTitle());
+    menuItemsChanged();
+    saveState();
+}
+
+void MainComponent::openProjectDialog()
+{
+    auto dir = currentProject != juce::File() ? currentProject.getParentDirectory()
+                                              : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
+    chooser = std::make_unique<juce::FileChooser> ("Open project", dir, juce::String ("*") + kProjectExt);
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [this] (const juce::FileChooser& fc)
+                          {
+                              auto f = fc.getResult();
+                              if (f.existsAsFile()) openProject (f);
+                          });
+}
+
+void MainComponent::openProject (const juce::File& f)
+{
+    auto fail = [&] (const juce::String& why)
+    {
+        recentProjects.removeFile (f);
+        menuItemsChanged();
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Open project",
+                                                f.getFullPathName() + "\n\n" + why);
+    };
+    juce::FileInputStream in (f);
+    if (! in.openedOk()) { fail (juce::String::fromUTF8 ("Datoteka se ne može otvoriti.")); return; }
+    juce::GZIPDecompressorInputStream gz (&in, false);
+    auto tree = juce::ValueTree::readFromStream (gz);
+    // a card folder per project, so projects never overwrite each other's banks C / D
+    auto cardFolder = stateDir().getChildFile ("Projects")
+                          .getChildFile (juce::File::createLegalFileName (f.getFileNameWithoutExtension()) + "-"
+                                         + juce::String::toHexString (f.getFullPathName().hashCode()).paddedLeft ('0', 8) + "-card");
+    stateDir().getChildFile ("Projects").createDirectory();
+    if (! tree.isValid() || ! device.loadProject (tree, cardFolder))
+    {
+        fail (juce::String::fromUTF8 ("Ovo nije projekt Mr Recko UZ-303 ili je datoteka oštećena."));
+        return;
+    }
+    currentProject = f;
+    projectChanged();
+    device.flashText ("LoA", 1.0);
+}
+
+bool MainComponent::saveProjectTo (const juce::File& f)
+{
+    auto tree = device.saveProject();
+    juce::TemporaryFile tmp (f);
+    {
+        juce::FileOutputStream out (tmp.getFile());
+        if (! out.openedOk()) return false;
+        {
+            juce::GZIPCompressorOutputStream gz (out, 6);
+            tree.writeToStream (gz);
+            gz.flush();
+        }
+        out.flush();
+        if (out.getStatus().failed()) return false;
+    }
+    return tmp.overwriteTargetFileWithTemporary();
+}
+
+void MainComponent::saveProject()
+{
+    if (currentProject == juce::File()) { saveProjectAs(); return; }
+    if (! saveProjectTo (currentProject))
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Save project",
+                                                juce::String::fromUTF8 ("Spremanje nije uspjelo:\n") + currentProject.getFullPathName());
+        return;
+    }
+    projectChanged();
+    device.flashText ("SAU", 0.8);
+}
+
+void MainComponent::saveProjectAs()
+{
+    auto start = currentProject != juce::File()
+                     ? currentProject
+                     : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile (juce::String ("Projekt") + kProjectExt);
+    chooser = std::make_unique<juce::FileChooser> ("Save project as", start, juce::String ("*") + kProjectExt);
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                              | juce::FileBrowserComponent::warnAboutOverwriting,
+                          [this] (const juce::FileChooser& fc)
+                          {
+                              auto f = fc.getResult();
+                              if (f == juce::File()) return;
+                              f = f.withFileExtension (kProjectExt);
+                              currentProject = f;
+                              saveProject();
+                          });
+}
+
+void MainComponent::saveSampleAs()
+{
+    const int slot = device.getCurrentSlot();
+    if (slot < 0 || device.getSamplePoints (slot).isEmpty())
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Save as",
+            juce::String::fromUTF8 ("Trenutni pad je prazan. Pritisni pad sa zvukom pa ponovi (File > Save as...)."));
+        return;
+    }
+    const auto padName = juce::String::charToString ((juce::juce_wchar) ('A' + slot / 8)) + "-" + juce::String (slot % 8 + 1);
+    auto dir = juce::File::getSpecialLocation (juce::File::userMusicDirectory);
+    chooser = std::make_unique<juce::FileChooser> ("Save as (WAV) - pad " + padName,
+                                                   dir.getChildFile ("UZ-303 " + padName + ".wav"), "*.wav");
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                              | juce::FileBrowserComponent::warnAboutOverwriting,
+                          [this, slot] (const juce::FileChooser& fc)
+                          {
+                              auto f = fc.getResult();
+                              if (f == juce::File()) return;
+                              f = f.withFileExtension (".wav");
+                              if (device.exportSample (slot, f)) device.flashText ("SAU", 0.8);
+                              else
+                                  juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Save as",
+                                      juce::String::fromUTF8 ("Spremanje WAV datoteke nije uspjelo:\n") + f.getFullPathName());
+                          });
 }
 
 void MainComponent::chooseCardFolder()

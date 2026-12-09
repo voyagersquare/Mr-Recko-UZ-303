@@ -19,6 +19,9 @@ public:
             if (mc->getPanelScale() > fit) mc->setPanelScale (std::max (0.4f, fit));
         }
 
+        content = mc;
+        mc->onTitleChanged = [this] (const juce::String& t) { setName (t); };
+        setName (mc->getWindowTitle());
         setContentOwned (mc, true);
         setResizable (true, true);
         const auto full = mc->sizeForScale (1.0f);
@@ -31,7 +34,25 @@ public:
 
     void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
 
+    // a project given on the command line (double click on a .uz303 file)
+    void openFromCommandLine (const juce::String& commandLine)
+    {
+        for (auto arg : juce::StringArray::fromTokens (commandLine, true))
+        {
+            arg = arg.unquoted().trim();
+            if (arg.isEmpty() || ! juce::File::isAbsolutePath (arg)) continue;
+            juce::File f (arg);
+            if (f.existsAsFile() && f.hasFileExtension (".uz303"))
+            {
+                content->openProject (f);
+                return;
+            }
+        }
+    }
+
 private:
+    MainComponent* content = nullptr;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainWindow)
 };
 
@@ -39,15 +60,21 @@ class UZ303Application : public juce::JUCEApplication
 {
 public:
     const juce::String getApplicationName() override { return "Mr Recko UZ-303"; }
-    const juce::String getApplicationVersion() override { return "1.0.0"; }
+    const juce::String getApplicationVersion() override { return UZ_VERSION_STRING; }
     bool moreThanOneInstanceAllowed() override { return false; }
 
-    void initialise (const juce::String&) override { window = std::make_unique<MainWindow> (getApplicationName()); }
+    void initialise (const juce::String& commandLine) override
+    {
+        window = std::make_unique<MainWindow> (getApplicationName());
+        window->openFromCommandLine (commandLine);
+    }
     void shutdown() override { window = nullptr; }
     void systemRequestedQuit() override { quit(); }
-    void anotherInstanceStarted (const juce::String&) override
+    void anotherInstanceStarted (const juce::String& commandLine) override
     {
-        if (window) window->toFront (true);
+        if (! window) return;
+        window->toFront (true);
+        window->openFromCommandLine (commandLine);
     }
 
 private:

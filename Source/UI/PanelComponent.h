@@ -43,6 +43,13 @@ public:
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void filesDropped (const juce::StringArray& files, int x, int y) override;
 
+    // MIDI Learn: clicks choose a control instead of playing it
+    void setLearnMode (bool on);
+    bool isLearnMode() const { return learnMode; }
+    void clearLearnTarget();
+    std::function<void (uz::Btn)> onLearnButton;
+    std::function<void (int knob)> onLearnKnob;
+
 private:
     struct KeyInfo
     {
@@ -100,6 +107,11 @@ private:
     juce::Point<float> dragLast;
     float wheelAccum = 0;
     std::map<int, uz::Btn> keyboardDown;
+
+    bool learnMode = false;
+    uz::Btn learnBtn = uz::Btn::Count;
+    int learnKnob = -1;
+    juce::Rectangle<float> learnTargetRect() const;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PanelComponent)
 };

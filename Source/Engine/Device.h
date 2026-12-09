@@ -109,7 +109,8 @@ public:
                        bool hostPlaying, double hostBpm, double hostPpq);
 
     // ---- panel ------------------------------------------------------------
-    void press (Btn b);
+    void press (Btn b, float velocity = 1.0f);   // velocity: pads played from a MIDI controller
+    void flashText (const juce::String& text, double seconds = 1.0);   // short message on the display
     void release (Btn b);
     void setKnob (int knob, float value01);
     float getKnob (int knob) const { return knobs[(size_t) knob].load(); }
@@ -132,6 +133,11 @@ public:
     juce::ValueTree saveInternal() const;          // internal memory + settings
     void loadInternal (const juce::ValueTree& t);
     bool importAudioFile (const juce::File& f, int bank, int pad);  // drag & drop
+    // a project = internal memory, settings, memory card banks C/D and its backup area
+    juce::ValueTree saveProject() const;
+    bool loadProject (const juce::ValueTree& project, const juce::File& newCardFolder);
+    bool exportSample (int slot, const juce::File& wavFile);   // Start..End of the pad, 24-bit WAV
+    int getCurrentSlot();                                      // current pad (-1 = EXT SOURCE)
     void setCardFolder (const juce::File& folder);
     juce::File getCardFolder() const { return cardFolder; }
     void loadFactoryContent();
@@ -349,6 +355,7 @@ private:
     double syncRate = 1.0;         // phase-lock nudge for the playing pattern
     double syncOffset = 0.0;       // pattern position minus master position (ticks)
     bool syncLocked = false;
+    float pressVelocity = 1.0f;
     bool markBpmSet = false;       // BPM set between the two MARK presses
     double blockWallMs = 0.0;      // when the last audio block started (for MARK timing)
     int lastBlockLen = 0;

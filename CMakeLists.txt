@@ -41,6 +41,8 @@ target_sources(MrReckoUZ303
     PRIVATE
         Source/App/Main.cpp
         Source/App/MainComponent.cpp
+        Source/App/MidiMapping.cpp
+        Source/App/MidiSettingsWindow.cpp
         Source/App/SystemAudioCapture.cpp
         Source/UI/PanelComponent.cpp
         Source/UI/SevenSegment.cpp
@@ -55,7 +57,8 @@ target_compile_definitions(MrReckoUZ303
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
         JUCE_USE_FLAC=1
-        JUCE_DISPLAY_SPLASH_SCREEN=0)
+        JUCE_DISPLAY_SPLASH_SCREEN=0
+        UZ_VERSION_STRING="${PROJECT_VERSION}")
 
 if(MSVC)
     target_compile_options(MrReckoUZ303 PRIVATE /bigobj)
@@ -92,6 +95,7 @@ if(UZ_BUILD_TESTS)
     juce_add_console_app(UZ303EngineTest PRODUCT_NAME "UZ303EngineTest")
     target_sources(UZ303EngineTest PRIVATE
         Tests/EngineTest.cpp
+        Source/App/MidiMapping.cpp
         Source/Engine/Device.cpp
         Source/Engine/Effects.cpp
         Source/Engine/FactoryContent.cpp)

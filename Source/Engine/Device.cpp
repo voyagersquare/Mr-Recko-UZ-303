@@ -269,14 +269,24 @@ DisplaySnapshot Device::getDisplay() const
 // =========================================================================
 // panel input
 // =========================================================================
-void Device::press (Btn b)
+void Device::press (Btn b, float velocity)
 {
     if (b == Btn::Count) return;
     const juce::ScopedLock sl (lock);
     held[(size_t) b].store (true);
     heldInt[(int) b] = true;
+    pressVelocity = juce::jlimit (0.05f, 1.0f, velocity);   // pads hit from a MIDI controller
     if (powered.load() && ! booting)
         doPress (b);
+    pressVelocity = 1.0f;
+    publish();
+}
+
+void Device::flashText (const juce::String& text, double seconds)
+{
+    const juce::ScopedLock sl (lock);
+    if (! powered.load() || booting) return;
+    showTemp (text, seconds);
     publish();
 }
 
@@ -1019,7 +1029,7 @@ void Device::padPress (int pad)
             {
                 currentSlot = sslot;
                 currentIsExt = false;
-                triggerSlot (sslot, false);
+                triggerSlot (sslot, false, pressVelocity);
                 if (mode == Mode::PatRecording) recordPatternEvent (sslot, true);
                 recHeld[(size_t) sslot] = true;
             }
@@ -1083,7 +1093,7 @@ void Device::padPress (int pad)
         for (int k = 0; k < kNumKnobs; ++k) { editKnobRef[k] = knobVal[k]; editKnobMoved[k] = false; }
         editStart = s.start; editEnd = s.end; editBpm = s.bpm;
     }
-    triggerSlot (sslot, false);
+    triggerSlot (sslot, false, pressVelocity);
 }
 
 void Device::padRelease (int pad)
@@ -1865,6 +1875,7 @@ void Device::recordPatternEvent (int target, bool on)
     e.tick = t;
     e.target = (uint8_t) target;
     e.on = on;
+    e.vel = (uint8_t) juce::jlimit (1, 127, (int) std::lround (pressVelocity * 127.0f));
     e.pass = seqPass;
     auto it = std::upper_bound (recWork.events.begin(), recWork.events.end(), t,
                                 [] (int tick, const PatEvent& ev) { return tick < ev.tick; });
@@ -2686,12 +2697,124 @@ void Device::loadInternal (const juce::ValueTree& root)
     {
         int i = c.getProperty ("index", -1);
         if (i < 0 || i >= 16) continue;
-        if (c.hasType ("Sample")) decodeSlot (slots[(size_t) i], c);
-        else if (c.hasType ("Pattern")) decodePattern (patterns[(size_t) i], c);
+        if (c.hasType ("Sample")) { slots[(size_t) i].clear(); decodeSlot (slots[(size_t) i], c); }
+        else if (c.hasType ("Pattern")) { patterns[(size_t) i] = Pattern(); decodePattern (patterns[(size_t) i], c); }
     }
     if (card.isNotEmpty() && juce::File::isAbsolutePath (card)) cardFolder = juce::File (card);
     readCard();
     publish();
+}
+
+// ---- projects: everything in one file --------------------------------------
+juce::ValueTree Device::saveProject() const
+{
+    juce::ValueTree project ("UZ303PROJECT");
+    project.setProperty ("version", 1, nullptr);
+    auto internal = saveInternal();
+    internal.removeProperty ("card", nullptr);
+    project.appendChild (internal, nullptr);
+
+    const juce::ScopedLock sl (lock);
+    juce::ValueTree card ("Card");
+    for (int i = 16; i < 32; ++i)
+    {
+        juce::ValueTree smp ("Sample");
+        smp.setProperty ("index", i, nullptr);
+        encodeSlot (slots[(size_t) i], smp);
+        card.appendChild (smp, nullptr);
+        juce::ValueTree pat ("Pattern");
+        pat.setProperty ("index", i, nullptr);
+        encodePattern (patterns[(size_t) i], pat);
+        card.appendChild (pat, nullptr);
+    }
+    // the card's backup area (Sample / Pattern Save sets) as it is on disk
+    auto backup = cardDir().getChildFile ("backup");
+    for (auto& f : backup.findChildFiles (juce::File::findFiles, false, "*.xml"))
+    {
+        juce::MemoryBlock mb;
+        if (! f.loadFileAsData (mb)) continue;
+        juce::ValueTree b ("Backup");
+        b.setProperty ("name", f.getFileName(), nullptr);
+        b.setProperty ("data", juce::var (mb), nullptr);
+        card.appendChild (b, nullptr);
+    }
+    project.appendChild (card, nullptr);
+    return project;
+}
+
+bool Device::loadProject (const juce::ValueTree& project, const juce::File& newCardFolder)
+{
+    if (! project.hasType ("UZ303PROJECT")) return false;
+    auto internal = project.getChildWithName ("UZ303");
+    if (! internal.isValid()) return false;
+
+    // unpack the project's memory card into its own folder (the old card stays untouched)
+    newCardFolder.deleteRecursively();
+    newCardFolder.createDirectory();
+    auto card = project.getChildWithName ("Card");
+    juce::ValueTree pats ("CardPatterns");
+    for (auto c : card)
+    {
+        if (c.hasType ("Sample"))
+        {
+            const int i = c.getProperty ("index", -1);
+            if (i < 16 || i >= 32 || ! (bool) c.getProperty ("used", false)) continue;
+            if (auto xml = c.createXml())
+                xml->writeTo (newCardFolder.getChildFile ("sample_" + juce::String (i).paddedLeft ('0', 2) + ".xml"));
+        }
+        else if (c.hasType ("Pattern"))
+            pats.appendChild (c.createCopy(), nullptr);
+        else if (c.hasType ("Backup"))
+        {
+            const auto name = juce::File::createLegalFileName (c.getProperty ("name").toString());
+            if (auto* mb = c.getProperty ("data").getBinaryData(); mb != nullptr && name.endsWithIgnoreCase (".xml"))
+            {
+                auto dir = newCardFolder.getChildFile ("backup");
+                dir.createDirectory();
+                dir.getChildFile (name).replaceWithData (mb->getData(), mb->getSize());
+            }
+        }
+    }
+    if (auto xml = pats.createXml()) xml->writeTo (newCardFolder.getChildFile ("patterns.xml"));
+
+    auto tree = internal.createCopy();
+    tree.setProperty ("card", newCardFolder.getFullPathName(), nullptr);
+    loadInternal (tree);           // internal memory + settings, then reads the new card
+    {
+        const juce::ScopedLock sl (lock);
+        resetTransientModes();
+        patternSelect = false;
+        currentSlot = 0;
+        currentIsExt = false;
+        publish();
+    }
+    return true;
+}
+
+bool Device::exportSample (int slot, const juce::File& file)
+{
+    const juce::ScopedLock sl (lock);
+    if (slot < 0 || slot >= kNumSlots) return false;
+    const auto& s = slots[(size_t) slot];
+    if (! s.used || s.frames() < 2) return false;
+    const int64_t st = juce::jlimit<int64_t> (0, s.frames() - 1, s.start);
+    const int64_t en = juce::jlimit<int64_t> (st + 1, s.frames(), s.end > st ? s.end : s.frames());
+    juce::AudioBuffer<float> b (s.channels, (int) (en - st));
+    for (int c = 0; c < s.channels; ++c)
+        b.copyFrom (c, 0, s.data[c].data() + st, (int) (en - st));
+    file.deleteFile();
+    std::unique_ptr<juce::OutputStream> os (file.createOutputStream().release());
+    if (os == nullptr) return false;
+    juce::WavAudioFormat wav;
+    auto writer = wav.createWriterFor (os, juce::AudioFormatWriterOptions().withSampleRate (s.rate)
+                                                .withNumChannels (s.channels).withBitsPerSample (24));
+    return writer != nullptr && writer->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+}
+
+int Device::getCurrentSlot()
+{
+    const juce::ScopedLock sl (lock);
+    return currentIsExt ? -1 : currentSlot;
 }
 
 // ---- SmartMedia emulation: banks C/D + backup area live in a folder ----------
@@ -2746,6 +2869,12 @@ void Device::writeCardSlot (int slot)
 void Device::readCard()
 {
     auto dir = cardDir();
+    for (int i = 16; i < 32; ++i)
+    {
+        stopSlot (i);
+        slots[(size_t) i].clear();
+        patterns[(size_t) i] = Pattern();
+    }
     if (! dir.isDirectory()) return;
     for (int i = 16; i < 32; ++i)
     {

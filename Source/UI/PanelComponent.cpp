@@ -180,6 +180,55 @@ void PanelComponent::paint (juce::Graphics& g)
         if (clip.intersects (dirty (juce::Rectangle<float> (knobCell, knobCell).withCentre (k.centre))))
             drawKnob (g, k);
     drawDisplay (g);
+
+    if (learnMode)
+    {
+        // MIDI Learn: amber frame around the panel, the chosen control outlined
+        const float sc = scale();
+        g.setColour (juce::Colour (0xffffb020).withAlpha (0.85f));
+        g.drawRect (getLocalBounds().toFloat().reduced (1.5f), 3.0f);
+        auto banner = getLocalBounds().toFloat().removeFromBottom (30.0f * std::max (0.6f, sc)).reduced (8.0f, 4.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.72f));
+        g.fillRoundedRectangle (banner, 6.0f);
+        g.setColour (juce::Colour (0xffffc040));
+        g.setFont (juce::FontOptions (banner.getHeight() * 0.55f, juce::Font::bold));
+        g.drawText (learnBtn == uz::Btn::Count && learnKnob < 0
+                        ? juce::String::fromUTF8 ("MIDI LEARN: klikni tipku, pad ili gumb na panelu")
+                        : juce::String::fromUTF8 ("MIDI LEARN: sada pritisni tipku / okreni gumb na kontroleru"),
+                    banner, juce::Justification::centred);
+        auto t = learnTargetRect();
+        if (! t.isEmpty())
+        {
+            g.setColour (juce::Colour (0xffffb020));
+            g.drawRoundedRectangle (toScreen (t).expanded (3.0f), 6.0f, 3.0f);
+        }
+    }
+}
+
+juce::Rectangle<float> PanelComponent::learnTargetRect() const
+{
+    if (learnBtn != uz::Btn::Count)
+        for (auto& k : keys)
+            if (k.id == learnBtn) return k.rect;
+    if (learnKnob >= 0)
+        for (auto& k : knobs)
+            if (k.knob == learnKnob) return juce::Rectangle<float> (k.radius * 2.2f, k.radius * 2.2f).withCentre (k.centre + juce::Point<float> (0, -6));
+    return {};
+}
+
+void PanelComponent::setLearnMode (bool on)
+{
+    learnMode = on;
+    learnBtn = uz::Btn::Count;
+    learnKnob = -1;
+    repaint();
+}
+
+void PanelComponent::clearLearnTarget()
+{
+    learnBtn = uz::Btn::Count;
+    learnKnob = -1;
+    repaint();
 }
 
 // =========================================================================
@@ -250,6 +299,23 @@ void PanelComponent::mouseDown (const juce::MouseEvent& e)
     if (powerRect.contains (p) && e.mods.isLeftButtonDown())
     {
         dev.togglePower();
+        repaint();
+        return;
+    }
+    if (learnMode)
+    {
+        if (int k = knobAt (p); k >= 0)
+        {
+            learnKnob = k;
+            learnBtn = uz::Btn::Count;
+            if (onLearnKnob) onLearnKnob (k);
+        }
+        else if (auto* key = keyAt (p))
+        {
+            learnBtn = key->id;
+            learnKnob = -1;
+            if (onLearnButton) onLearnButton (key->id);
+        }
         repaint();
         return;
     }

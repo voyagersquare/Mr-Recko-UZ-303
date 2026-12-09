@@ -5,8 +5,11 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <atomic>
+#include <map>
 
 #include "Engine/Device.h"
+#include "MidiMapping.h"
+#include "MidiSettingsWindow.h"
 #include "SystemAudioCapture.h"
 #include "UI/PanelComponent.h"
 
@@ -34,6 +37,12 @@ public:
 
     void saveState();
 
+    // projects (.uz303): the whole unit - internal memory, card, patterns, backups
+    void openProject (const juce::File& f);
+    bool keyPressed (const juce::KeyPress&) override;
+    std::function<void (const juce::String&)> onTitleChanged;
+    juce::String getWindowTitle() const;
+
     // menu
     juce::StringArray getMenuBarNames() override;
     juce::PopupMenu getMenuForIndex (int index, const juce::String& name) override;
@@ -53,6 +62,16 @@ private:
 
     void enableAllMidiInputs();
     void showAudioSettings();
+    void showMidiSettings();
+    void setLearnMode (bool on);
+    void updateLedOutputs();
+    void sendLedFeedback (bool force);
+    void openProjectDialog();
+    bool saveProjectTo (const juce::File& f);
+    void saveProject();
+    void saveProjectAs();
+    void saveSampleAs();
+    void projectChanged();
     void chooseCardFolder();
     void importFiles();
     void showHelp();
@@ -68,6 +87,13 @@ private:
     juce::AudioDeviceManager deviceManager;
     uz::Device device;
     PanelComponent panel { device };
+    uz::MidiMapper mapper { device };
+    std::unique_ptr<MidiSettingsWindow> midiWindow;
+    std::unique_ptr<juce::DocumentWindow> audioWindow;
+    std::map<juce::String, std::unique_ptr<juce::MidiOutput>> ledOuts;   // input port -> controller LEDs
+    int timerTicks = 0;
+    juce::File currentProject;
+    juce::RecentlyOpenedFilesList recentProjects;
     std::unique_ptr<juce::MenuBarComponent> menuBar;
     std::unique_ptr<juce::FileChooser> chooser;
 
