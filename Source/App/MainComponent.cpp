@@ -97,13 +97,15 @@ MainComponent::MainComponent()
         mapper.startLearnKnob (k);
         if (midiWindow) midiWindow->content().setLearnStatus (juce::String::fromUTF8 ("Čekam gumb / fader za: ") + MidiMapper::knobName (k));
     };
-    mapper.onLearned = [this] (const juce::String& msg)
+    // (the safe pointer is made here, on the message thread; onLearned runs on the MIDI thread)
+    mapper.onLearned = [safeThis = juce::Component::SafePointer<MainComponent> (this)] (const juce::String& msg)
     {
-        juce::MessageManager::callAsync ([this, msg]
+        juce::MessageManager::callAsync ([safe = safeThis, msg]
         {
-            panel.clearLearnTarget();
-            if (midiWindow) midiWindow->content().setLearnStatus (juce::String::fromUTF8 ("Naučeno: ") + msg);
-            saveState();
+            if (safe == nullptr) return;   // app closed meanwhile
+            safe->panel.clearLearnTarget();
+            if (safe->midiWindow) safe->midiWindow->content().setLearnStatus (juce::String::fromUTF8 ("Naučeno: ") + msg);
+            safe->saveState();
         });
     };
 
