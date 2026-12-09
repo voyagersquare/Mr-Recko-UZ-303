@@ -35,6 +35,8 @@ struct Rig
     double inPhase = 0;
     float inLevel = 0;      // sine on Line In
     juce::MidiBuffer midi;
+    bool hostPlaying = false;   // MIDI clock running (Start .. Stop)
+    double hostBpm = 0, hostPpq = 0;
 
     Rig()
     {
@@ -58,7 +60,8 @@ struct Rig
                 buf.setSample (0, i, s);
                 buf.setSample (1, i, s);
             }
-            dev.processBlock (buf, midi, false, 0, 0);
+            dev.processBlock (buf, midi, hostPlaying, hostBpm, hostPpq);
+            if (hostBpm > 0) hostPpq += kBlock / kSr * hostBpm / 60.0;   // clock ticks run whenever clock is sent
             midi.clear();
             for (int c = 0; c < 2; ++c)
                 for (int i = 0; i < kBlock; ++i)
@@ -288,6 +291,205 @@ int main()
     r.tap (Btn::Cancel);
     if (r.dev.getLed (Btn::PatternSelect) != Led::Off) r.tap (Btn::PatternSelect);
     r.run (0.5);
+
+    // ---- pattern stop (manual p.44) ----------------------------------------------------
+    {
+        r.tap (Btn::Cancel); r.tap (Btn::Cancel);
+        if (r.dev.getLed (Btn::PatternSelect) == Led::Off) r.tap (Btn::PatternSelect);
+        r.tap (Btn::BankA);
+        r.tap (Btn::Pad1);                       // demo pattern (its bass / chord phrases are long one-shots)
+        const float playing = r.run (1.5);
+        check (r.dev.getLed (Btn::PatternSelect) == Led::Off, "pattern started: PATTERN SELECT goes out");
+        r.tap (Btn::Cancel);                     // PATTERN STOP
+        r.run (0.05);
+        const float after = r.run (0.5);
+        std::printf ("pattern rms %.4f, after CANCEL %.5f\n", playing, after);
+        check (playing > 0.01f && after < 0.001f && r.dev.getPlayingPattern() < 0, "CANCEL stops the pattern and its sounds");
+
+        r.tap (Btn::Pad1);                       // pads play samples again ...
+        r.tap (Btn::PatternSelect);
+        r.tap (Btn::Pad1);                       // ... PATTERN SELECT + pad: pattern
+        r.run (1.0);
+        r.tap (Btn::PatternSelect);
+        check (r.dev.getLed (Btn::Pad1) == Led::On, "PATTERN SELECT: the playing pattern's pad is lit");
+        r.tap (Btn::Pad1);                       // lit pad = stop
+        r.run (0.05);
+        check (r.dev.getPlayingPattern() < 0 && r.run (0.5) < 0.001f, "PATTERN SELECT + lit pad stops the pattern");
+        r.tap (Btn::PatternSelect);
+    }
+
+    // ---- sample playback modes (manual p.19, 36-37) ------------------------------------
+    {
+        auto padLevel = [&] (double t) { return r.run (t); };
+        r.tap (Btn::BankA);
+        // LOOP + trigger: plays on, a second press stops it
+        r.tap (Btn::Pad5); r.run (0.1);
+        r.tap (Btn::Loop);
+        check (r.dev.getLed (Btn::Loop) == Led::On, "LOOP on for pad A-5");
+        padLevel (4.0);                          // LOOP is live: the sounding phrase now loops
+        const float looping = padLevel (0.5);
+        r.tap (Btn::Pad5);
+        r.run (0.05);
+        const float stopped = padLevel (0.3);
+        std::printf ("loop: after 4 s %.4f, after 2nd press %.5f\n", looping, stopped);
+        check (looping > 0.01f && stopped < 0.001f, "trigger + loop: keeps looping, second press stops");
+        r.tap (Btn::Loop);                       // back to one shot (A-5 is still the current pad)
+        check (r.dev.getLed (Btn::Loop) == Led::Off && padLevel (0.3) < 0.001f, "LOOP off again, silence");
+
+        // GATE: sound only while the pad is held; HOLD keeps it, HOLD again stops it
+        r.tap (Btn::Pad4); r.run (0.05);
+        r.tap (Btn::Gate);
+        r.tap (Btn::Pad4);                       // trigger + one shot: a press restarts it ...
+        r.run (3.5);                             // ... and it ends by itself
+        check (r.dev.getLed (Btn::Gate) == Led::On, "GATE on for pad A-4");
+        r.dev.press (Btn::Pad4);
+        const float held = padLevel (0.3);
+        r.dev.release (Btn::Pad4);
+        r.run (0.1);                             // 12 ms release + output filter settling
+        const float released = padLevel (0.3);
+        check (held > 0.01f && released < 0.001f, "gate: plays while held, stops on release");
+        r.dev.press (Btn::Pad4);
+        r.run (0.2);
+        r.tap (Btn::Hold);
+        r.dev.release (Btn::Pad4);
+        const float holding = padLevel (0.4);
+        r.tap (Btn::Hold);
+        r.run (0.1);
+        const float unheld = padLevel (0.3);
+        std::printf ("gate: held %.4f released %.5f holding %.4f unheld %.5f\n", held, released, holding, unheld);
+        check (holding > 0.01f && unheld < 0.001f, "gate + HOLD: sounds after release, HOLD again stops it");
+        r.tap (Btn::Gate);
+    }
+
+    // ---- MIDI sync (manual p.54-55) -----------------------------------------------------
+    {
+        Rig s;
+        s.run (2.0);
+        auto phaseError = [&] (double offset) {
+            const double len = 2 * 4 * 96;                 // demo pattern: 2 measures
+            double e = std::fmod (s.hostPpq * 96 + offset - s.dev.getSequencerTick(), len);
+            if (e < 0) e += len;
+            return std::min (e, len - e);
+        };
+        auto setSyncMode = [&] (float knob) {          // power on with TIME/BPM held, CTRL 1, TIME/BPM
+            s.dev.togglePower();
+            s.dev.press (Btn::TimeBpm);
+            s.dev.togglePower();
+            s.dev.release (Btn::TimeBpm);
+            s.run (2.0);
+            s.dev.setKnob (KCtrl1, knob);
+            s.run (0.05);
+            const juce::String shown = disp (s.dev);
+            s.tap (Btn::TimeBpm);
+            s.run (0.1);
+            return shown;
+        };
+        // Aut (factory): specify the pattern with REMAIN + pad, then MIDI clock + Start
+        s.tap (Btn::PatternSelect);
+        s.dev.press (Btn::Remain); s.run (0.02);
+        s.tap (Btn::Pad1);
+        s.dev.release (Btn::Remain); s.run (0.02);
+        check (s.dev.getLed (Btn::Pad1) == Led::On && s.dev.getPlayingPattern() < 0, "REMAIN + pad specifies the pattern (lit, not playing)");
+        s.hostBpm = 100.0; s.hostPpq = 0.0;
+        s.run (0.5);
+        check (std::abs (s.dev.getPatternTempo() - 100.0) < 0.01, "MIDI clock alone sets the pattern tempo");
+        s.tap (Btn::TimeBpm);
+        check (disp (s.dev) == "---", "TIME/BPM while synced shows \"---\"");
+        s.tap (Btn::TimeBpm);
+        s.hostPpq = 0.0; s.hostPlaying = true;          // MIDI Start
+        s.run (0.1);
+        check (s.dev.getPlayingPattern() == 0, "Aut: MIDI Start starts the specified pattern");
+        s.run (10.0);
+        const double e1 = phaseError (0.0);
+        s.hostBpm = 131.0;                              // tempo change on the master
+        s.run (8.0);
+        const double e2 = phaseError (0.0);
+        std::printf ("sync: phase error %.2f ticks at 100 BPM, %.2f ticks after change to 131 (tempo %.2f)\n",
+                     e1, e2, s.dev.getPatternTempo());
+        check (e1 < 1.0 && e2 < 1.0 && std::abs (s.dev.getPatternTempo() - 131.0) < 0.01,
+               "Aut: pattern stays on the master's beat (also after a tempo change)");
+        s.hostPlaying = false;                          // MIDI Stop
+        s.run (0.15);
+        check (s.dev.getPlayingPattern() < 0 && s.run (0.4) < 0.001f, "Aut: MIDI Stop stops the pattern");
+
+        // tMp: tempo only, Start/Stop ignored, the pads start the pattern, CANCEL stops it
+        check (setSyncMode (0.5f) == "tMp", "power on + TIME/BPM, CTRL 1: \"tMp\"");
+        check (s.dev.getMidiSyncMode() == 1, "MIDI Sync mode tMp stored");
+        s.hostBpm = 112.0; s.hostPlaying = true; s.hostPpq = 0.0;
+        s.run (1.0);
+        check (s.dev.getPlayingPattern() < 0, "tMp: MIDI Start does not start the pattern");
+        s.tap (Btn::PatternSelect);
+        s.tap (Btn::Pad1);
+        s.run (1.0);
+        const double off = std::fmod (s.dev.getSequencerTick() - s.hostPpq * 96 + 7680.0, 768.0);
+        s.run (12.0);
+        const double e3 = phaseError (off);
+        std::printf ("tMp: tempo %.2f, drift after 12 s %.2f ticks\n", s.dev.getPatternTempo(), e3);
+        check (s.dev.getPlayingPattern() == 0 && std::abs (s.dev.getPatternTempo() - 112.0) < 0.01 && e3 < 1.0,
+               "tMp: pattern from a pad follows the clock without drifting");
+        s.hostPlaying = false;
+        s.run (0.5);
+        check (s.dev.getPlayingPattern() == 0, "tMp: stopping the sequencer does not stop the pattern");
+        s.tap (Btn::Cancel);
+        check (s.dev.getPlayingPattern() < 0, "tMp: CANCEL stops it");
+
+        // oFF: clock ignored
+        check (setSyncMode (1.0f) == "oFF", "MIDI Sync mode oFF");
+        const double before = s.dev.getPatternTempo();
+        s.hostBpm = 150.0;
+        s.run (0.5);
+        check (std::abs (s.dev.getPatternTempo() - before) < 0.01, "oFF: MIDI clock does not change the tempo");
+        check (setSyncMode (0.0f) == "Aut", "back to Aut");
+    }
+
+    // ---- MARK precision ----------------------------------------------------------------
+    {
+        Rig m;
+        m.run (2.0);
+        // 2 s test loop: low noise and three hits at exactly 0.5 / 1.0 / 1.5 s
+        auto f = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("uz303-mark.wav");
+        f.deleteFile();
+        {
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::OutputStream> os (f.createOutputStream().release());
+            auto writer = wav.createWriterFor (os, juce::AudioFormatWriterOptions().withSampleRate (44100).withNumChannels (1).withBitsPerSample (24));
+            juce::AudioBuffer<float> b (1, 88200);
+            juce::Random rnd (7);
+            for (int i = 0; i < b.getNumSamples(); ++i) b.setSample (0, i, 0.002f * (rnd.nextFloat() - 0.5f));
+            for (int hit : { 22050, 44100, 66150 })
+                for (int i = 0; i < 6000; ++i)
+                    b.addSample (0, hit + i, 0.8f * std::exp (-i / 2600.0f) * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 180.0 * i / 44100.0));
+            writer->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        check (m.dev.importAudioFile (f, 1, 7), "test loop imported into B-8");
+        const int slot = 15;
+        m.tap (Btn::BankB);
+        auto markPass = [&] (double t1, double t2) {
+            m.dev.press (Btn::Pad8); m.dev.release (Btn::Pad8);
+            m.run (t1);
+            m.dev.press (Btn::Mark); m.dev.release (Btn::Mark);   // Start Point
+            m.run (t2 - t1);
+            m.dev.press (Btn::Mark); m.dev.release (Btn::Mark);   // End Point
+            m.run (1.2);
+            return m.dev.getSamplePoints (slot);
+        };
+        auto p = markPass (0.47, 1.03);                  // pressed 30 ms early and 30 ms late
+        std::printf ("MARK snap: start %lld (hit 22050), end %lld (next hit 44100)\n", (long long) p.getStart(), (long long) p.getEnd());
+        check (p.getStart() >= 22050 - 40 && p.getStart() <= 22050 && p.getEnd() >= 44100 - 40 && p.getEnd() <= 44100,
+               "MARK: Start on the hit's attack, End right before the next hit (< 1 ms)");
+        check (m.dev.getLed (Btn::Mark) == Led::On, "MARK lit after setting the points");
+
+        // the same with snapping off: the points land where MARK was pressed
+        m.dev.setMarkSnap (false);
+        m.dev.press (Btn::Pad8); m.dev.release (Btn::Pad8); m.run (0.1);
+        m.dev.press (Btn::Mark); m.dev.release (Btn::Mark);      // lit MARK while playing: clear
+        m.run (1.0);
+        check (m.dev.getSamplePoints (slot).getStart() == 0, "pressing the lit MARK while playing clears the points");
+        auto q = markPass (0.47, 1.03);
+        std::printf ("MARK raw: start %lld, end %lld\n", (long long) q.getStart(), (long long) q.getEnd());
+        check (std::abs (q.getStart() - 20736) <= 256 && std::abs (q.getEnd() - 45568) <= 512, "MARK without snapping: exact press positions");
+        m.dev.setMarkSnap (true);
+    }
 
     // ---- MIDI note in triggers a pad ------------------------------------------------
     r.midi.addEvent (juce::MidiMessage::noteOn (1, 36, (juce::uint8) 100), 0);

@@ -15,6 +15,7 @@ enum MenuIds
     idSrcCard,
     idSrcPc,
     idSrcBoth,
+    idMarkSnap,
     idScaleBase = 100,
     idHelp = 200,
     idAbout
@@ -51,6 +52,7 @@ MainComponent::MainComponent()
         {
             panelScale = (float) xml->getDoubleAttribute ("scale", panelScale);
             inputSource = juce::jlimit (0, 2, xml->getIntAttribute ("inputSource", SourceCard));
+            device.setMarkSnap (xml->getBoolAttribute ("markSnap", true));
             if (auto* a = xml->getChildByName ("DEVICESETUP")) audioState = std::make_unique<juce::XmlElement> (*a);
             for (auto* m : xml->getChildWithTagNameIterator ("KNOWNMIDI"))
                 openedMidiInputs.add (m->getStringAttribute ("id"));
@@ -105,6 +107,7 @@ void MainComponent::saveState()
     juce::XmlElement xml ("UZ303SETTINGS");
     xml.setAttribute ("scale", (double) panelScale);
     xml.setAttribute ("inputSource", inputSource.load());
+    xml.setAttribute ("markSnap", device.getMarkSnap());
     if (auto a = deviceManager.createStateXml()) xml.addChildElement (a.release());
     for (auto& id : openedMidiInputs) xml.createNewChildElement ("KNOWNMIDI")->setAttribute ("id", id);
     xml.writeTo (stateDir().getChildFile ("settings.xml"));
@@ -149,6 +152,9 @@ void MainComponent::audioDeviceAboutToStart (juce::AudioIODevice* d)
     midiBlock.ensureSize (4096);
     midiCollector.reset (sr);
     device.prepare (sr, bs);
+    // render -> speaker: one buffer plus what the driver reports (MARK uses this to find
+    // the spot that was actually heard when it was pressed)
+    device.setOutputLatency (d->getOutputLatencyInSamples() + bs);
     const bool rateChanged = std::abs (currentRate.exchange (sr) - sr) > 0.5;
     if (rateChanged && inputSource.load() != SourceCard)
         juce::MessageManager::callAsync ([this] { setInputSource (inputSource.load()); });
@@ -179,49 +185,67 @@ void MainComponent::audioDeviceIOCallbackWithContext (const float* const* in, in
     midiBlock.clear();
     midiCollector.removeNextBlockOfMessages (midiBlock, numSamples);
 
-    bool running = clockRunning.load();
-    if (running && juce::Time::getMillisecondCounterHiRes() - lastClockMs.load() > 1000.0) running = false; // cable pulled
-    device.processBlock (buf, midiBlock, running, running ? clockBpm.load() : 0.0, clockPpq.load());
+    // MIDI clock: tempo whenever clock arrives, transport between Start/Continue and Stop
+    const double nowMs = juce::Time::getMillisecondCounterHiRes();
+    const double sinceTick = nowMs - lastClockMs.load();
+    const bool clockPresent = clockBpm.load() > 0.0 && sinceTick < 400.0;
+    bool running = clockRunning.load() && sinceTick < 1000.0; // cable pulled / master gone
+    double ppq = clockPpq.load();
+    if (clockPresent)
+    {
+        // between two clock ticks: interpolate (a tick is only 1/24 of a beat)
+        const double tickMs = 60000.0 / (clockBpm.load() * 24.0);
+        ppq += juce::jlimit (0.0, 1.0, sinceTick / tickMs) / 24.0;
+    }
+    device.processBlock (buf, midiBlock, running, clockPresent ? clockBpm.load() : 0.0, ppq);
 
     for (int ch = 0; ch < numOut; ++ch)
         if (out[ch] != nullptr)
             juce::FloatVectorOperations::copy (out[ch], buf.getReadPointer (std::min (ch, 1)), numSamples);
 }
 
-void MainComponent::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& m)
+void MainComponent::handleIncomingMidiMessage (juce::MidiInput* source, const juce::MidiMessage& m)
 {
-    if (m.isMidiClock())
+    const bool clockMsg = m.isMidiClock() || m.isMidiStart() || m.isMidiContinue() || m.isMidiStop()
+                          || m.isSongPositionPointer();
+    if (clockMsg)
     {
         const juce::ScopedLock sl (clockLock);
         const double now = juce::Time::getMillisecondCounterHiRes();
-        const double last = lastClockMs.exchange (now);
-        const double dt = now - last;
-        if (dt > 0.5 && dt < 250.0)
+        // follow one master only: a second port sending clock would double the tempo
+        if (clockSource != nullptr && source != clockSource && now - lastClockMs.load() < 2000.0) return;
+        clockSource = source;
+
+        if (m.isMidiClock())
         {
-            clockIntervalAvg = clockIntervalAvg <= 0 ? dt : clockIntervalAvg * 0.92 + dt * 0.08;
-            clockBpm = juce::jlimit (20.0, 300.0, 60000.0 / (clockIntervalAvg * 24.0));
-        }
-        if (clockRunning.load())
-        {
+            const double last = lastClockMs.exchange (now);
+            if (now - last > 250.0) tickCount = 0;           // clock (re)started: forget old ticks
+            tickTimes[(size_t) (tickCount % kTickWindow)] = now;
+            ++tickCount;
+            // tempo over the last two beats: steady even with jittery MIDI drivers
+            const int span = (int) std::min<int64_t> (tickCount - 1, kTickWindow - 1);
+            if (span >= 6)
+            {
+                const double first = tickTimes[(size_t) ((tickCount - 1 - span) % kTickWindow)];
+                const double bpm = 60000.0 * span / (24.0 * (now - first));
+                clockBpm = juce::jlimit (20.0, 300.0, bpm);
+            }
+            // song position counts every tick: patterns started from a pad lock to it too
             clockTicks += 1.0;
             clockPpq = clockTicks / 24.0;
+            return;
         }
-        return;
-    }
-    if (m.isMidiStart())
-    {
-        const juce::ScopedLock sl (clockLock);
-        clockTicks = 0;
-        clockPpq = 0.0;
-        lastClockMs = juce::Time::getMillisecondCounterHiRes();
-        clockRunning = true;
-        return;
-    }
-    if (m.isMidiContinue()) { lastClockMs = juce::Time::getMillisecondCounterHiRes(); clockRunning = true; return; }
-    if (m.isMidiStop()) { clockRunning = false; return; }
-    if (m.isSongPositionPointer())
-    {
-        const juce::ScopedLock sl (clockLock);
+        if (m.isMidiStart())
+        {
+            clockTicks = 0;
+            clockPpq = 0.0;
+            lastClockMs = now;
+            clockRunning = true;
+            return;
+        }
+        if (m.isMidiContinue()) { lastClockMs = now; clockRunning = true; return; }
+        if (m.isMidiStop()) { clockRunning = false; return; }
+        // song position pointer (sixteenths)
         clockTicks = m.getSongPositionPointerMidiBeat() * 6.0;
         clockPpq = clockTicks / 24.0;
         return;
@@ -294,6 +318,9 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
                                 + (pcOk ? "" : " - samo Windows"), pcOk, src == SourcePc);
         m.addItem (idSrcBoth, juce::String::fromUTF8 ("Zvučna kartica + zvuk s računala"), pcOk, src == SourceBoth);
         m.addSeparator();
+        m.addItem (idMarkSnap, juce::String::fromUTF8 ("MARK: precizno poravnanje na udarac / prolaz kroz nulu"),
+                   true, device.getMarkSnap());
+        m.addSeparator();
         m.addItem (idImport, juce::String::fromUTF8 ("Uvezi zvukove (WAV/AIFF) u trenutnu banku..."));
         m.addItem (idCardFolder, juce::String::fromUTF8 ("Mapa memorijske kartice..."));
         m.addItem (idOpenCard, juce::String::fromUTF8 ("Otvori mapu kartice"));
@@ -334,6 +361,7 @@ void MainComponent::menuItemSelected (int id, int)
         case idSrcCard: setInputSource (SourceCard); break;
         case idSrcPc: setInputSource (SourcePc); break;
         case idSrcBoth: setInputSource (SourceBoth); break;
+        case idMarkSnap: device.setMarkSnap (! device.getMarkSnap()); break;
         case idImport: importFiles(); break;
         case idCardFolder: chooseCardFolder(); break;
         case idOpenCard:
@@ -422,7 +450,17 @@ void MainComponent::showHelp()
             "  player, DAW...) dolazi na ulaz uređaja. Zatim REC, odaberi pad,\n"
             "  REC za početak i REC (ili pad) za kraj - kao s LINE IN ulazom.\n"
             "  CTRL 3 tijekom čekanja na snimanje mijenja ulaznu razinu.\n\n"
+            "MARK (početna / završna točka)\n"
+            "  Točka je ono mjesto koje si ČUO u trenutku pritiska (latencija\n"
+            "  zvučne kartice se oduzima). Uz Uređaj > MARK: precizno poravnanje\n"
+            "  početak sjeda točno na napad udarca, a kraj točno ispred sljedećeg\n"
+            "  udarca (traži se +-60 ms oko pritiska); inače na prolaz kroz nulu.\n"
+            "  Fino podešavanje: START/END/LEVEL + CTRL 1 / CTRL 2 (Shift = finije).\n\n"
             "MIDI\n"
-            "  Note 36-67 (kanal 1) sviraju padove, MIDI clock upravlja\n"
-            "  tempom i pokreće pattern (TIME/BPM pri uključivanju: Aut/tMp/oFF)."));
+            "  Note 36-67 (kanal 1) sviraju padove.\n"
+            "  MIDI Sync (drži TIME/BPM pri uključivanju, CTRL 1, TIME/BPM):\n"
+            "  Aut = tempo po MIDI clocku, Start/Stop pokreću/zaustavljaju pattern\n"
+            "        (odaberi ga s REMAIN + pad uz upaljen PATTERN SELECT);\n"
+            "  tMp = samo tempo, pattern pokrećeš padom, CANCEL ga zaustavlja;\n"
+            "  oFF = MIDI clock se ne prima."));
 }

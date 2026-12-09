@@ -117,6 +117,12 @@ public:
     bool isPowered() const { return powered.load(); }
 
     // ---- snapshot for the UI (lock free) ------------------------------------
+    // ---- inspection (tests) ---------------------------------------------------
+    int getPlayingPattern();
+    double getPatternTempo();
+    double getSequencerTick();
+    juce::Range<int64_t> getSamplePoints (int slot);
+    int getMidiSyncMode();
     Led getLed (Btn b) const { return (Led) leds[(size_t) b].load (std::memory_order_relaxed); }
     DisplaySnapshot getDisplay() const;
     bool getPeak() const { return peakHold.load() > 0; }
@@ -134,6 +140,12 @@ public:
     // false: the dry input is not monitored on the output while sampling (used when the
     // input is the computer's own audio, which the user already hears)
     void setInputMonitor (bool on) { inputMonitor.store (on); }
+    // samples between rendering and hearing (driver latency + one buffer); makes MARK hit
+    // the spot you heard.  0 = offline (tests).
+    void setOutputLatency (int samples) { outputLatency.store (std::max (0, samples)); }
+    // MARK snaps the Start Point to the attack of a hit and the End Point to just before the next one
+    void setMarkSnap (bool on) { markSnap.store (on); }
+    bool getMarkSnap() const { return markSnap.load(); }
 
 private:
     struct Voice
@@ -206,6 +218,11 @@ private:
 
     void startPattern (int index);
     void stopPattern();
+    double heardPosition (int slot) const;
+    int64_t snapMarkStart (const SampleSlot& s, int64_t pos) const;
+    int64_t snapMarkEnd (const SampleSlot& s, int64_t pos) const;
+    void applyMarks (SampleSlot& s, int64_t first, int64_t second);
+    void locatePattern (double tick);
     void seqAdvance();
     void seqTriggerEvent (const PatEvent& e);
     void recordPatternEvent (int target, bool on);
@@ -326,8 +343,17 @@ private:
     int erasingTarget = -1;
     std::array<bool, 33> recHeld {};
     int specifiedPattern = -1;    // REMAIN + pad (MIDI sync)
+    int lastPattern = 0;          // last pattern played (MIDI Start without a specified pattern)
     bool hostWasPlaying = false;
     bool tempoSynced = false;      // pattern tempo follows MIDI clock / host
+    double syncRate = 1.0;         // phase-lock nudge for the playing pattern
+    double syncOffset = 0.0;       // pattern position minus master position (ticks)
+    bool syncLocked = false;
+    bool markBpmSet = false;       // BPM set between the two MARK presses
+    double blockWallMs = 0.0;      // when the last audio block started (for MARK timing)
+    int lastBlockLen = 0;
+    std::atomic<int> outputLatency { 0 };   // samples from render to speaker (0 = offline)
+    std::atomic<bool> markSnap { true };    // MARK snaps to hits / zero crossings
 
     // del/exchange/format/backup
     int selSlotA = -1, selSlotB = -1, selBank = -1, selArea = -1;

@@ -110,6 +110,26 @@ Banke A/B (interna memorija), postavke zvučne kartice i veličina prozora sprem
 5. snimanje se vrti u petlji (overdub); `DEL` → „ErS”: drži pad da obrišeš njegove udarce (točkice trepću)
 6. `REC` → točkice trepću dok se pattern sprema
 
+**Zaustavljanje patterna:** `CANCEL` (PATTERN STOP) ili `PATTERN SELECT` → pad patterna koji svira (svijetli).
+Utišava se i sve što je pattern pokrenuo (i dugi one-shot sampleovi); ono što sviraš rukom svira dalje.
+
+**MARK (početna / završna točka, str. 39):** pad → `MARK` na mjestu početka → `MARK` na mjestu kraja
+(ili `MARK` + pad → `MARK` samo za kraj, odnosno `MARK` → ponovno pad samo za početak).
+Točka je mjesto koje se *čulo* u trenutku pritiska (oduzima se latencija zvučne kartice), a uz
+**Uređaj → MARK: precizno poravnanje** (uključeno) početak sjeda točno na napad udarca, a kraj točno
+ispred sljedećeg udarca (traži se ±60 ms oko pritiska); bez udarca u blizini točka ide na prolaz kroz nulu.
+Kraj se poravnava na dobu samo ako tempo postaviš *između* dva pritiska MARK (kao na originalu).
+Uz `REVERSE` prvi pritisak postavlja kraj u sampleu (jer se svira unatrag).
+
+**MIDI sinkronizacija (str. 54–55):** drži `TIME/BPM` dok uključuješ POWER, CTRL 1 bira način, `TIME/BPM` potvrđuje:
+* **Aut** – tempo prati MIDI clock; MIDI Start/Stop/Continue pokreću i zaustavljaju pattern
+  (odaberi ga s `PATTERN SELECT` → drži `REMAIN` + pad; bez odabira svira zadnji pattern)
+* **tMp** – samo tempo; pattern pokrećeš padom, zaustavljaš s `CANCEL` (Stop sekvencera ga ne zaustavlja)
+* **oFF** – MIDI clock se ignorira
+
+Pattern se fazno drži uz MIDI clock (ne „klizi” ni nakon dugo vremena ni nakon promjene tempa),
+a uz upaljen `TIME/BPM` displej pokazuje „---” dok tempo dolazi izvana.
+
 ## Izgradnja
 
 Potrebno: CMake ≥ 3.22, C++20 prevoditelj, JUCE 9 (preuzima se automatski).

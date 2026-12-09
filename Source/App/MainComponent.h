@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -80,7 +81,10 @@ private:
     std::atomic<double> clockBpm { 0.0 };
     std::atomic<double> clockPpq { 0.0 };
     std::atomic<double> lastClockMs { 0.0 };
-    double clockIntervalAvg = 0.0;
+    static constexpr int kTickWindow = 49;        // two beats of clock ticks
+    std::array<double, kTickWindow> tickTimes {};
+    int64_t tickCount = 0;
+    juce::MidiInput* clockSource = nullptr;
     double clockTicks = 0.0;
     juce::CriticalSection clockLock;
 

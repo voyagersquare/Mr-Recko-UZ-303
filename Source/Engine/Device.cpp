@@ -303,6 +303,17 @@ void Device::setKnob (int k, float v)
     publish();
 }
 
+int Device::getPlayingPattern() { const juce::ScopedLock sl (lock); return playingPattern; }
+double Device::getPatternTempo() { const juce::ScopedLock sl (lock); return patternBpm; }
+double Device::getSequencerTick() { const juce::ScopedLock sl (lock); return seqTick; }
+int Device::getMidiSyncMode() { const juce::ScopedLock sl (lock); return midiSync; }
+juce::Range<int64_t> Device::getSamplePoints (int slot)
+{
+    const juce::ScopedLock sl (lock);
+    auto& s = slots[(size_t) slot];
+    return { s.start, s.end };
+}
+
 void Device::togglePower()
 {
     const juce::ScopedLock sl (lock);
@@ -661,21 +672,17 @@ void Device::doPress (Btn b)
                     }
                     else
                     {
-                        markStart = (int64_t) voicePlayPosition (currentSlot);
+                        markStart = (int64_t) heardPosition (currentSlot);
                         markState = 1;
+                        markBpmSet = false;
                     }
                 }
             }
             else
             {
-                int64_t pos = (int64_t) voicePlayPosition (currentSlot);
-                int64_t st = markState == 1 ? markStart : 0;
-                int64_t minLen = (int64_t) (0.1 * s->rate);
-                if (pos < st + minLen) pos = std::min (s->frames(), st + minLen);
-                s->start = st;
-                s->end = pos;
-                s->mark = true;
-                applyMarkerBpm (*s);
+                const int64_t pos = (int64_t) heardPosition (currentSlot);
+                // markState 2 = MARK + pad: only the End Point (the start stays where playback begins)
+                applyMarks (*s, markState == 1 ? markStart : -1, pos);
                 markState = 0;
                 writeCardSlot (currentSlot);
             }
@@ -743,7 +750,7 @@ void Device::doPress (Btn b)
                 else if (auto* s = currentSample())
                 {
                     s->bpm = bpm;
-                    if (markState != 0 || s->mark) applyMarkerBpm (*s);
+                    if (markState != 0) markBpmSet = true;   // manual p.39: End Point snaps to the beat
                 }
                 else patternBpm = bpm;
                 showTemp (bpmText (bpm), 1.5);
@@ -1063,10 +1070,7 @@ void Device::padPress (int pad)
     if (markState == 1 && sslot == currentSlot && ! s.gate)
     {
         // only the start point: end = end of sample
-        s.start = markStart;
-        s.end = s.frames();
-        s.mark = s.start > 0;
-        applyMarkerBpm (s);
+        applyMarks (s, markStart, -1);
         markState = 0;
         writeCardSlot (sslot);
         stopSlot (sslot);
@@ -1103,10 +1107,7 @@ void Device::padRelease (int pad)
     if (mode == Mode::Normal && markState == 1 && sslot == currentSlot && slots[(size_t) sslot].gate)
     {
         auto& s = slots[(size_t) sslot];
-        s.start = markStart;
-        s.end = s.frames();
-        s.mark = s.start > 0;
-        applyMarkerBpm (s);
+        applyMarks (s, markStart, -1);
         markState = 0;
         writeCardSlot (sslot);
     }
@@ -1289,6 +1290,7 @@ void Device::knobMoved (int k, float v, float old)
             else if (v > 0.65f) b *= 2.0;
             s->bpm = juce::jlimit (20.0, 400.0, b);
             showTemp (bpmText (s->bpm), 1.0);
+            if (markState != 0) markBpmSet = true;
         }
         else if (k == KCtrl1)
         {
@@ -1442,6 +1444,8 @@ float Device::renderVoice (Voice& v, float& outR)
 
     float l = 0, r = 0;
     bool ended = false;
+    // Time Modify "Ptn" follows the pattern tempo live (knob, TAP TEMPO, MIDI clock)
+    if (v.tm && s.timeMode == 2 && s.bpm > 0) v.tmRate = slotEffectiveBpm (s) / s.bpm;
     if (! v.tm)
     {
         l = read (v.pos, r);
@@ -1609,6 +1613,172 @@ void Device::computeBpmFromLength (SampleSlot& s)
     s.bpm = best > 0 ? std::round (best) : 0.0;
 }
 
+// -------------------------------------------------------------------------
+// MARK precision
+// -------------------------------------------------------------------------
+double Device::heardPosition (int slot) const
+{
+    // The voice position is where the renderer is, at the end of the last audio block.
+    // What you HEAR at the moment of the click is older: subtract the part of that block
+    // not yet played and the output latency of the sound card.
+    const Voice* best = nullptr;
+    for (auto& v : voices)
+        if (v.active && v.slot == slot && (! best || v.age > best->age)) best = &v;
+    if (best == nullptr) return 0.0;
+    const auto& s = slots[(size_t) slot];
+    double pos = best->pos;
+    const int lat = outputLatency.load();
+    if (lat > 0 && lastBlockLen > 0)
+    {
+        const double dpos = s.reverse ? -best->inc : best->inc * (best->tm ? best->tmRate : 1.0);
+        const double elapsed = juce::jlimit (0.0, 4.0 * lastBlockLen,
+                                             (juce::Time::getMillisecondCounterHiRes() - blockWallMs) * 0.001 * sr);
+        pos -= dpos * ((double) lastBlockLen + (double) lat - elapsed);
+        const double st = (double) s.start, en = (double) std::max (s.start + 2, s.end);
+        if (s.loop && en - st > 2.0)
+        {
+            while (pos < st) pos += en - st - 1.0;
+            while (pos >= en - 1.0) pos -= en - st - 1.0;
+        }
+        pos = juce::jlimit (st, en, pos);
+    }
+    return juce::jlimit (0.0, (double) std::max<int64_t> (0, s.frames() - 1), pos);
+}
+
+namespace
+{
+float monoAbs (const SampleSlot& s, int64_t i)
+{
+    float a = std::abs (s.data[0][(size_t) i]);
+    if (s.channels > 1) a = std::max (a, std::abs (s.data[1][(size_t) i]));
+    return a;
+}
+
+float monoVal (const SampleSlot& s, int64_t i)
+{
+    return s.channels > 1 ? 0.5f * (s.data[0][(size_t) i] + s.data[1][(size_t) i]) : s.data[0][(size_t) i];
+}
+
+// nearest zero crossing within 'radius' frames (backwards only when onlyBefore)
+int64_t zeroCrossing (const SampleSlot& s, int64_t pos, int64_t radius, bool onlyBefore)
+{
+    const int64_t n = s.frames();
+    for (int64_t d = 0; d <= radius; ++d)
+        for (int dir : { -1, 1 })
+        {
+            if (onlyBefore && dir > 0) continue;
+            const int64_t i = pos + dir * d;
+            if (i < 1 || i >= n) continue;
+            const float a = monoVal (s, i - 1), b = monoVal (s, i);
+            if ((a <= 0.0f && b >= 0.0f) || (a >= 0.0f && b <= 0.0f))
+                return std::abs (a) < std::abs (b) ? i - 1 : i;
+        }
+    return pos;
+}
+
+// Strongest attack (drum hit / note onset) between pos-beforeMs and pos+afterMs, preferring
+// the one nearest to pos.  Returns the first frame of the attack, or -1 if there is none.
+int64_t findAttack (const SampleSlot& s, int64_t pos, double beforeMs, double afterMs)
+{
+    const double r = s.rate;
+    const int64_t n = s.frames();
+    if (n < 64) return -1;
+    const int64_t hop = std::max<int64_t> (1, (int64_t) (r * 0.001));      // 1 ms envelope
+    const int preHops = 10, postHops = 3;
+    const int64_t a = std::max<int64_t> (0, pos - (int64_t) (beforeMs * 0.001 * r));
+    const int64_t b = std::min<int64_t> (n - 1, pos + (int64_t) (afterMs * 0.001 * r));
+    const int64_t h0 = std::max<int64_t> (0, a - preHops * hop);
+    const int count = (int) ((b - h0) / hop) + postHops + 1;
+    std::vector<float> env ((size_t) count, 0.0f);
+    float peak = 0.0f;
+    for (int k = 0; k < count; ++k)
+    {
+        float m = 0.0f;
+        for (int64_t i = h0 + k * hop, e = std::min (n, h0 + (k + 1) * hop); i < e; ++i) m = std::max (m, monoAbs (s, i));
+        env[(size_t) k] = m;
+        peak = std::max (peak, m);
+    }
+    if (peak < 0.004f) return -1;                                          // silence
+
+    int bestK = -1;
+    float bestScore = 0.0f, bestAfter = 0.0f, bestBefore = 0.0f;
+    const double span = std::max (beforeMs, afterMs) * 0.001 * r;
+    for (int k = (int) ((a - h0) / hop); k < count - postHops; ++k)
+    {
+        float before = 0.0f, after = 0.0f;
+        for (int j = std::max (0, k - preHops); j < k; ++j) before = std::max (before, env[(size_t) j]);
+        for (int j = k; j <= k + postHops; ++j) after = std::max (after, env[(size_t) j]);
+        if (after < 0.1f * peak) continue;                                 // only real hits
+        const float rise = after - 1.7f * before;                          // at least ~+4.6 dB
+        if (rise <= 0.0f) continue;
+        const double dist = std::abs ((double) (h0 + k * hop - pos)) / span;
+        const float score = rise * (1.0f - 0.6f * (float) std::min (1.0, dist));
+        if (score > bestScore) { bestScore = score; bestK = k; bestAfter = after; bestBefore = before; }
+    }
+    if (bestK < 0) return -1;
+
+    // exact frame: first sample that clearly rises out of what came before
+    const float thr = std::max (bestBefore * 1.3f, bestAfter * 0.12f);
+    const int64_t i0 = std::max<int64_t> (1, h0 + (bestK - 1) * hop);
+    const int64_t i1 = std::min (n - 1, h0 + (bestK + postHops + 1) * hop);
+    int64_t hit = -1;
+    for (int64_t i = i0; i < i1; ++i)
+        if (monoAbs (s, i) > thr) { hit = i; break; }
+    if (hit < 0) return -1;
+    // start just before the wave leaves the zero line
+    return zeroCrossing (s, hit, (int64_t) (0.003 * r), true);
+}
+} // namespace
+
+int64_t Device::snapMarkStart (const SampleSlot& s, int64_t pos) const
+{
+    if (! markSnap.load()) return pos;
+    if (! s.reverse)
+        if (auto hit = findAttack (s, pos, 60.0, 40.0); hit >= 0) return hit;
+    return zeroCrossing (s, pos, (int64_t) (0.002 * s.rate), false);
+}
+
+int64_t Device::snapMarkEnd (const SampleSlot& s, int64_t pos) const
+{
+    if (! markSnap.load()) return pos;
+    // end right before the next hit, so a loop or a chop never catches its first milliseconds
+    if (! s.reverse)
+        if (auto hit = findAttack (s, pos, 40.0, 60.0); hit >= 0) return hit;
+    return zeroCrossing (s, pos, (int64_t) (0.002 * s.rate), false);
+}
+
+void Device::applyMarks (SampleSlot& s, int64_t first, int64_t second)
+{
+    // first / second are in the order you heard them (-1 = not marked).  With REVERSE the
+    // sample runs backwards, so the first mark is the End Point in the sample (manual p.37).
+    const int64_t n = s.frames();
+    const int64_t minLen = (int64_t) (0.1 * s.rate);
+    int64_t st, en;
+    if (! s.reverse)
+    {
+        st = first >= 0 ? snapMarkStart (s, first) : 0;
+        en = second >= 0 ? snapMarkEnd (s, second) : n;
+    }
+    else
+    {
+        en = first >= 0 ? snapMarkEnd (s, first) : n;
+        st = second >= 0 ? snapMarkStart (s, second) : 0;
+    }
+    st = juce::jlimit<int64_t> (0, std::max<int64_t> (0, n - minLen), st);
+    en = juce::jlimit<int64_t> (0, n, en);
+    if (en < st + minLen)
+    {
+        if (! s.reverse || first < 0) en = std::min (n, st + minLen);
+        else st = std::max<int64_t> (0, en - minLen);
+    }
+    s.start = st;
+    s.end = en;
+    s.mark = s.start > 0 || s.end < n;
+    if (markBpmSet && second >= 0) applyMarkerBpm (s);   // BPM set while marking: End on the beat
+    else computeBpmFromLength (s);                       // otherwise the BPM follows the new length
+    markBpmSet = false;
+}
+
 void Device::applyMarkerBpm (SampleSlot& s)
 {
     if (s.bpm <= 0) { computeBpmFromLength (s); return; }
@@ -1618,6 +1788,7 @@ void Device::applyMarkerBpm (SampleSlot& s)
     double beats = std::max (1.0, std::round (len / beat));
     int64_t e = s.start + (int64_t) std::llround (beats * beat);
     s.end = std::min (s.frames(), e);
+    if (markSnap.load() && s.end < s.frames()) s.end = zeroCrossing (s, s.end, (int64_t) (0.002 * s.rate), false);
     s.mark = s.start > 0 || s.end < s.frames();
 }
 
@@ -1630,18 +1801,35 @@ void Device::startPattern (int index)
 {
     stopPattern();
     playingPattern = index;
+    lastPattern = index;
+    syncLocked = false;
     seqTick = 0;
     seqIndex = 0;
     seqPass = 0;
     for (auto& e : patterns[(size_t) index].events) e.pass = -1;
 }
 
+void Device::locatePattern (double tick)
+{
+    if (playingPattern < 0) return;
+    auto& p = patterns[(size_t) playingPattern];
+    seqTick = std::max (0.0, tick);
+    seqIndex = 0;
+    while (seqIndex < p.events.size() && (double) p.events[seqIndex].tick < seqTick) ++seqIndex;
+}
+
 void Device::stopPattern()
 {
+    // PATTERN STOP: everything the pattern started falls silent (12 ms fade), including
+    // long one-shot phrases; what was played by hand on the pads keeps sounding
     if (playingPattern >= 0 || mode == Mode::PatRecording)
         for (auto& v : voices)
-            if (v.active && v.fromPattern && (slots[(size_t) v.slot].loop || slots[(size_t) v.slot].gate))
+            if (v.active && v.fromPattern)
+            {
                 v.releasing = true;
+                v.holdLatched = false;
+            }
+    if (playingPattern >= 0) lastPattern = playingPattern;
     playingPattern = -1;
 }
 
@@ -1710,7 +1898,7 @@ void Device::seqAdvance()
     const bool playing = playingPattern >= 0;
     if (! (recording || counting || playing || mode == Mode::PatRecStandby || mode == Mode::PatRecArmed)) return;
 
-    const double tps = currentTempo() * kPPQ / 60.0 / sr;
+    const double tps = currentTempo() * kPPQ / 60.0 / sr * (playing && ! recording ? syncRate : 1.0);
     const double prev = seqTick;
 
     if (counting || mode == Mode::PatRecStandby || mode == Mode::PatRecArmed)
@@ -1827,6 +2015,8 @@ void Device::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& m
     const juce::ScopedLock sl (lock);
     const int n = buffer.getNumSamples();
     const int nch = buffer.getNumChannels();
+    blockWallMs = juce::Time::getMillisecondCounterHiRes();
+    lastBlockLen = n;
     float* outL = buffer.getWritePointer (0);
     float* outR = nch > 1 ? buffer.getWritePointer (1) : nullptr;
 
@@ -1839,26 +2029,50 @@ void Device::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& m
     }
     if (booting && clock >= bootUntil) booting = false;
 
-    // ---- host sync (stands in for MIDI clock) ----
-    tempoSynced = midiSync != 2 && hostPlaying && hostBpm > 0;
+    // ---- MIDI clock sync (manual p.55) ----
+    // hostBpm > 0  : MIDI clock is arriving -> the pattern tempo follows it (Aut and tMp)
+    // hostPlaying  : between MIDI Start/Continue and Stop
+    // hostPpq      : song position in quarter notes
+    tempoSynced = midiSync != 2 && hostBpm > 0;
     if (tempoSynced)
         patternBpm = juce::jlimit (40.0, 200.0, hostBpm);
-    if (midiSync == 0)
+    syncRate = 1.0;
+    // master position in ticks, a little ahead to make up for the output latency
+    const double hostAbs = std::max (0.0, hostPpq) * kPPQ
+                           + (double) outputLatency.load() / sr * std::max (40.0, hostBpm) / 60.0 * kPPQ;
+    auto wrapTo = [] (double t, double len) { t = std::fmod (t, len); return t < 0 ? t + len : t; };
+    if (midiSync == 0 && mode == Mode::Normal)   // Aut: MIDI Start / Stop / Continue (not while recording)
     {
-        if (hostPlaying && ! hostWasPlaying && specifiedPattern >= 0 && mode == Mode::Normal)
-            startPattern (specifiedPattern);
-        if (! hostPlaying && hostWasPlaying && playingPattern >= 0 && playingPattern == specifiedPattern)
-            stopPattern();
-        if (hostPlaying && playingPattern >= 0 && playingPattern == specifiedPattern)
+        if (hostPlaying && ! hostWasPlaying)
         {
-            auto& p = patterns[(size_t) playingPattern];
-            double t = std::fmod (std::max (0.0, hostPpq) * kPPQ, (double) p.lengthTicks());
-            if (std::fabs (t - seqTick) > kPPQ / 4.0)
+            int idx = specifiedPattern >= 0 ? specifiedPattern : (playingPattern >= 0 ? playingPattern : lastPattern);
+            if (idx >= 0 && patterns[(size_t) idx].used)
             {
-                seqTick = t;
-                seqIndex = 0;
-                while (seqIndex < p.events.size() && p.events[seqIndex].tick < t) ++seqIndex;
+                startPattern (idx);
+                locatePattern (wrapTo (hostAbs, (double) patterns[(size_t) idx].lengthTicks()));
+                syncOffset = 0.0;          // on the master's song position
+                syncLocked = true;
             }
+        }
+        if (! hostPlaying && hostWasPlaying && playingPattern >= 0)
+            stopPattern();
+    }
+    if (tempoSynced && playingPattern >= 0 && mode == Mode::Normal)
+    {
+        // phase lock to the clock ticks: the pattern can never drift away from the master.
+        // Small tempo nudges; a real jump only when it is more than an eighth note off.
+        auto& p = patterns[(size_t) playingPattern];
+        const double len = (double) p.lengthTicks();
+        if (! syncLocked) { syncOffset = seqTick - hostAbs; syncLocked = true; }  // started from a pad
+        double err = wrapTo (hostAbs + syncOffset, len) - seqTick;
+        if (err > len * 0.5) err -= len;
+        if (err < -len * 0.5) err += len;
+        if (std::fabs (err) > kPPQ * 0.5)
+            locatePattern (wrapTo (hostAbs + syncOffset, len));
+        else
+        {
+            const double blockTicks = patternBpm * kPPQ / 60.0 / sr * n;
+            syncRate = juce::jlimit (0.9, 1.1, 1.0 + err / std::max (1.0, 6.0 * blockTicks));
         }
     }
     hostWasPlaying = hostPlaying;
