@@ -73,7 +73,7 @@ Izbornik:
 
 * **File** – *Open…* (Ctrl+O) i *Open recent project* (projekti `.uz303`), *Save project* (Ctrl+S),
   *Save project as…* (Ctrl+Shift+S), *Save as…* (Ctrl+E: trenutni pad kao 24-bitni WAV, od Start do End točke),
-  *Audio settings…*, *MIDI settings…*, *MIDI Learn*, Izlaz
+  *Open arranger window…* (Ctrl+R: pattern aranžer i Export song), *Audio settings…*, *MIDI settings…*, *MIDI Learn*, Izlaz
 * **Uređaj** – ulaz za sempliranje (zvučna kartica / zvuk s računala), MARK poravnanje, uvoz WAV/AIFF datoteka na padove trenutne banke, mapa memorijske kartice, POWER, izlaz
 * **Prikaz** – veličina prozora (50–150 %); prozor se može i razvlačiti mišem
 * **Pomoć** – kratke upute
@@ -145,6 +145,28 @@ backup područje kartice (Sample/Pattern Save setovi), efekte i postavke. Otvara
 raspakira u vlastitu mapu (`%APPDATA%\Mr Recko UZ-303\Projects`), pa projekti nikad ne prepisuju jedan drugome
 banke C i D. Naslov prozora pokazuje otvoreni projekt; nakon instalacije projekt se otvara i dvoklikom.
 
+## Pattern aranžer (File → Open arranger window…, Ctrl+R)
+
+Slaže patterne uređaja u pjesmu. Izgleda kao jedan red step sekvencera (kao kanal u FL Studiju):
+
+* gore su patterni **P1 … P32** (P1 = pattern na padu A-1, P8 = A-8, P9 = B-1 … P32 = D-8), u boji banke;
+  upaljeni su samo snimljeni patterni, a popis se sam osvježava kad na uređaju snimiš ili obrišeš pattern
+* odaberi pattern, pa **lijevim klikom / povlačenjem** slaži korake; **desni klik / povlačenje briše** korak
+* korak traje koliko i njegov pattern (broj taktova piše na koraku); **prazan korak = 1 takt tišine**
+* **PLAY** pokreće pjesmu od početka, isti gumb je **STOP** (i razmaknica); **LOOP** ponavlja pjesmu.
+  Patterni se nastavljaju točno na uzorak, bez razmaka. `CANCEL` na uređaju također zaustavlja pjesmu.
+* dvoklik na korak = sviraj od tog koraka; kotačić miša na koraku = drugi pattern; Shift + klik = uzmi pattern s koraka
+* pjesma se sprema s internom memorijom i u projekt (`.uz303`)
+
+**Export song…** otvara prozor s postavkama i zatim sprema pjesmu (renderira se brže od stvarnog vremena,
+uređaj za to vrijeme svira dalje):
+
+* **WAV**: 22,05 / 32 / 44,1 / 48 / 88,2 / 96 kHz, 16 bit (uz dither), 24 bit ili 32 bit float, stereo ili mono
+* **MP3** (LAME enkoder): 32 / 44,1 / 48 kHz, CBR 96–320 kbps ili VBR V0–V9, joint stereo / stereo / mono,
+  kvaliteta enkodera; ID3 oznake (naziv, izvođač, album, godina, komentar – i s hrvatskim slovima)
+* zajedničko: broj ponavljanja pjesme (1–16×), rep na kraju (da odzvone reverb, delay i dugi sampleovi;
+  tišina na kraju se odreže) i normalizacija na −0,3 dBFS; prozor pokazuje približno trajanje i veličinu datoteke
+
 ## MIDI kontroleri
 
 **File → MIDI settings…** pokazuje sve MIDI ulaze: uključi/isključi svaki ulaz, odaberi profil kontrolera
@@ -177,6 +199,12 @@ Naučeno se sprema po kontroleru i ima prednost pred profilom; beskonačni enkod
 > Napomena: MIDI tablica za MPC Studio MK2 je iz neslužbenog (reverse-engineered) izvora
 > ([bcrowe306/MPC-Studio-Mk2-Midi-Sysex-Charts](https://github.com/bcrowe306/MPC-Studio-Mk2-Midi-Sysex-Charts)),
 > a za MPD26 se pretpostavlja tvornički preset (padovi 36–51). Ako nešto ne odgovara, MIDI Learn to ispravlja.
+
+## Licence trećih strana
+
+MP3 izvoz koristi [LAME](https://lame.sourceforge.io/) 3.100 (GNU LGPL). Prilikom izgradnje CMake preuzima
+službeni izvorni kod (provjera SHA-256) i statički ga povezuje; budući da je cijeli izvorni kod ovog programa
+dostupan, program se može ponovno povezati s drugom verzijom LAME-a.
 
 ## Izgradnja
 
@@ -211,7 +239,7 @@ iscc /DAppVersion=1.0.0 installer/UZ303.iss
 Isti postupak (uključujući preuzimanje ASIO SDK-a i izradu instalera) automatski izvodi
 `.github/workflows/windows.yml` na svakom pushu.
 
-Test enginea bez sučelja (samplanje, svi efekti, sekvencer, MIDI, MIDI kontroleri, projekti, uvoz WAV-a):
+Test enginea bez sučelja (samplanje, svi efekti, sekvencer, pjesma/aranžer, WAV/MP3 izvoz, MIDI, MIDI kontroleri, projekti, uvoz WAV-a):
 
 ```bash
 ./build/UZ303EngineTest_artefacts/Release/UZ303EngineTest
@@ -252,6 +280,9 @@ Source/App/Main.cpp           aplikacija i prozor
 Source/App/MainComponent.*    zvučna kartica, MIDI (note + clock), izbornik, projekti, spremanje stanja
 Source/App/MidiMapping.*      profili MIDI kontrolera, MIDI Learn, LED-ovi kontrolera
 Source/App/MidiSettingsWindow.* prozor MIDI postavki
+Source/App/ArrangerWindow.*   pattern aranžer + Export song prozor
+Source/App/SongExport.*       renderiranje pjesme, WAV i MP3 (LAME) zapis
+ThirdParty/lame/config.h      konfiguracija za izgradnju LAME-a
 Source/UI/PanelComponent.*    panel: renderi + živi LED-ovi, zaslon, potenciometri
 Source/UI/SevenSegment.*      3-znamenkasti crveni LED zaslon
 Tests/EngineTest.cpp          headless test

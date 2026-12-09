@@ -6,6 +6,7 @@
 #include <cstdio>
 
 #include "App/MidiMapping.h"
+#include "App/SongExport.h"
 #include "Engine/Device.h"
 
 using namespace uz;
@@ -677,6 +678,138 @@ int main()
         check (mm2.learnedCount (foo) == 2 && mm2.profileFor ("MPD218") == "mpd26", "learned controls survive save / load");
         mm2.clearLearned (foo);
         check (mm2.learnedCount (foo) == 0, "clear learned controls");
+    }
+
+    // ---- song (pattern arranger) + export -------------------------------------------------
+    {
+        std::printf ("song / arranger\n");
+        Rig r7;
+        r7.run (2.0);
+        const int bars = r7.dev.getPatternBars (0);
+        const double bpm = r7.dev.getPatternTempo();
+        const double barSec = 4.0 * 60.0 / bpm;
+        std::printf ("P1: %d bar(s) at %.1f BPM\n", bars, bpm);
+        r7.dev.setSong ({ 0, -1, 0, -1, -1 });      // P1, rest, P1 (trailing rests ignored)
+        const double expect = (2.0 * bars + 1.0) * barSec;
+        check (bars > 0 && std::abs (r7.dev.getSongSeconds() - expect) < 1e-6, "song length = P1 + one bar rest + P1");
+        check (! r7.dev.isSongPlaying() && r7.dev.playSong (0), "PLAY starts the song");
+        r7.run (10 * kBlock / kSr);
+        check (r7.dev.getSongStep() == 0 && r7.dev.getPlayingPattern() == 0, "song starts on step 1 (P1)");
+        double t = 10 * kBlock / kSr;
+        while (r7.dev.getSongStep() == 0 && t < 60.0) { r7.run (kBlock / kSr); t += kBlock / kSr; }
+        std::printf ("step 1 -> 2 after %.3f s (expected %.3f)\n", t, bars * barSec);
+        check (std::abs (t - bars * barSec) < 0.03 && r7.dev.getSongStep() == 1, "next step exactly after the pattern's length");
+        check (r7.dev.getPlayingPattern() < 0, "empty step = rest");
+        while (r7.dev.getSongStep() == 1 && t < 60.0) { r7.run (kBlock / kSr); t += kBlock / kSr; }
+        check (r7.dev.getSongStep() == 2 && r7.dev.getPlayingPattern() == 0, "after the rest P1 again");
+        while (r7.dev.isSongPlaying() && t < 60.0) { r7.run (kBlock / kSr); t += kBlock / kSr; }
+        std::printf ("song ended after %.3f s (expected %.3f)\n", t, expect);
+        check (std::abs (t - expect) < 0.05, "song stops at its end (no LOOP)");
+
+        r7.dev.setSongLoop (true);
+        r7.dev.playSong (0);
+        r7.run (expect + 0.5);
+        check (r7.dev.isSongPlaying() && r7.dev.getSongStep() == 0, "LOOP: starts again from the first step");
+        r7.dev.stopSong();
+        r7.run (0.3);
+        check (! r7.dev.isSongPlaying() && r7.run (0.3) < 0.01f, "STOP silences the song");
+        r7.dev.playSong (2);
+        r7.run (0.2);
+        check (r7.dev.getSongStep() == 2, "play from a chosen step");
+        r7.tap (Btn::Cancel);
+        check (! r7.dev.isSongPlaying(), "CANCEL on the unit stops the song too");
+        r7.dev.setSongLoop (false);
+
+        {   // the song is saved with the unit / project
+            auto st = r7.dev.saveInternal();
+            Device d2;
+            d2.loadInternal (st);
+            check (d2.getSong() == r7.dev.getSong() && ! d2.getSongLoop(), "song saved with the internal memory");
+        }
+
+        auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory);
+        juce::AudioFormatManager fm;
+        fm.registerBasicFormats();
+        fm.registerFormat (new juce::MP3AudioFormat(), false);
+        auto measure = [&] (const juce::File& f, double& secs, double& rate, int& bitsOut, int& chans) -> float
+        {
+            std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (f));
+            if (rd == nullptr) return -1.0f;
+            secs = (double) rd->lengthInSamples / rd->sampleRate;
+            rate = rd->sampleRate;
+            bitsOut = (int) rd->bitsPerSample;
+            chans = (int) rd->numChannels;
+            juce::AudioBuffer<float> b ((int) rd->numChannels, (int) rd->lengthInSamples);
+            rd->read (&b, 0, (int) rd->lengthInSamples, 0, true, true);
+            double sum = 0;
+            for (int c = 0; c < b.getNumChannels(); ++c)
+                for (int i = 0; i < b.getNumSamples(); ++i) sum += (double) b.getSample (c, i) * b.getSample (c, i);
+            return (float) std::sqrt (sum / std::max (1, b.getNumSamples() * b.getNumChannels()));
+        };
+
+        ExportSettings es;
+        es.format = ExportSettings::Wav;
+        es.sampleRate = 48000.0;
+        es.bitDepth = 16;
+        es.tailSeconds = 2.0;
+        es.title = juce::String::fromUTF8 ("Pjesma čćžšđ");
+        auto wav = tmp.getChildFile ("uz303-song.wav");
+        double secs = 0, rate = 0; int bits = 0, chans = 0;
+        int lastPct = -1;
+        auto res = exportSong (r7.dev, es, wav, [&] (double p) { lastPct = (int) (p * 100); return true; });
+        float rms = res.wasOk() ? measure (wav, secs, rate, bits, chans) : -1.0f;
+        std::printf ("WAV: %.3f s, %.0f Hz, %d bit, %d ch, rms %.4f %s\n", secs, rate, bits, chans, rms, res.getErrorMessage().toRawUTF8());
+        check (res.wasOk() && rate == 48000.0 && bits == 16 && chans == 2, "Export song: WAV 48 kHz / 16 bit / stereo");
+        check (secs >= expect && secs <= expect + es.tailSeconds + 0.1 && rms > 0.01f && lastPct == 100,
+               "Export song: whole song + tail, not silent");
+        check (r7.dev.isPowered() && ! r7.dev.isSongPlaying(), "export does not disturb the running unit");
+
+        es.repeats = 2;
+        es.bitDepth = 32;
+        es.channels = 1;
+        es.normalize = true;
+        res = exportSong (r7.dev, es, wav);
+        float rms2 = res.wasOk() ? measure (wav, secs, rate, bits, chans) : -1.0f;
+        std::printf ("WAV x2 mono float: %.3f s, %d bit, %d ch, rms %.4f\n", secs, bits, chans, rms2);
+        check (res.wasOk() && bits == 32 && chans == 1 && secs >= 2.0 * expect && secs <= 2.0 * expect + 2.1,
+               "Export song: repeats, mono, 32-bit float");
+        wav.deleteFile();
+
+        es = ExportSettings();
+        es.format = ExportSettings::Mp3;
+        es.sampleRate = 44100.0;
+        es.bitrate = 192;
+        es.tailSeconds = 1.0;
+        es.title = juce::String::fromUTF8 ("Test čćž");
+        es.artist = "Mr Recko";
+        auto mp3 = tmp.getChildFile ("uz303-song.mp3");
+        res = exportSong (r7.dev, es, mp3);
+        float rms3 = res.wasOk() ? measure (mp3, secs, rate, bits, chans) : -1.0f;
+        const auto size = mp3.getSize();
+        const double kbps = size * 8.0 / 1000.0 / std::max (0.1, secs);
+        std::printf ("MP3 CBR: %.3f s, %.0f Hz, %d ch, %lld bytes (%.0f kbps), rms %.4f %s\n", secs, rate, chans,
+                     (long long) size, kbps, rms3, res.getErrorMessage().toRawUTF8());
+        check (res.wasOk() && rate == 44100.0 && chans == 2 && rms3 > 0.01f, "Export song: MP3 decodes, stereo 44.1 kHz");
+        check (secs >= expect - 0.1 && secs <= expect + 1.3 && kbps > 170 && kbps < 215, "Export song: MP3 length and 192 kbps");
+        {
+            juce::MemoryBlock mb;
+            mp3.loadFileAsData (mb);
+            check (mb.getSize() > 10 && std::memcmp (mb.getData(), "ID3", 3) == 0, "MP3 has an ID3v2 tag (title / artist)");
+        }
+        es.vbr = true;
+        es.vbrQuality = 4;
+        es.channels = 1;
+        es.sampleRate = 48000.0;
+        res = exportSong (r7.dev, es, mp3);
+        float rms4 = res.wasOk() ? measure (mp3, secs, rate, bits, chans) : -1.0f;
+        std::printf ("MP3 VBR mono: %.3f s, %.0f Hz, %d ch, rms %.4f\n", secs, rate, chans, rms4);
+        check (res.wasOk() && rate == 48000.0 && chans == 1 && rms4 > 0.01f, "Export song: MP3 VBR mono 48 kHz");
+        es.sampleRate = 96000.0;
+        check (exportSong (r7.dev, es, mp3).failed(), "MP3 refuses sample rates it cannot encode");
+        mp3.deleteFile();
+
+        r7.dev.setSong ({ -1, -1 });
+        check (exportSong (r7.dev, ExportSettings(), wav).failed() && ! r7.dev.playSong (0), "empty arrangement: nothing to play / export");
     }
 
     juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("uz303-test-card").deleteRecursively();

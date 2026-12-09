@@ -1841,6 +1841,157 @@ void Device::stopPattern()
             }
     if (playingPattern >= 0) lastPattern = playingPattern;
     playingPattern = -1;
+    songActive = false;
+}
+
+// ---- song: the pattern arranger's steps, played back to back ------------------
+int Device::songStepTicks (int step) const
+{
+    if (step < 0 || step >= (int) songSteps.size()) return 0;
+    const int v = songSteps[(size_t) step];
+    if (v < 0) return 4 * kPPQ;                                   // empty step: one bar of rest
+    if (v < kNumSlots && patterns[(size_t) v].used) return patterns[(size_t) v].lengthTicks();
+    return 0;                                                     // pattern deleted: skipped
+}
+
+int Device::songLastStep() const
+{
+    for (int i = (int) songSteps.size() - 1; i >= 0; --i)
+        if (songSteps[(size_t) i] >= 0 && songStepTicks (i) > 0) return i;   // trailing rests don't count
+    return -1;
+}
+
+void Device::songEnter (int step)
+{
+    const int prevPattern = playingPattern;
+    songPos = step;
+    const int v = songSteps[(size_t) step];
+    playingPattern = v >= 0 ? v : -1;
+    if (playingPattern >= 0) lastPattern = playingPattern;
+    // a held GATE / LOOP note of the previous pattern would never get its note-off
+    if (prevPattern != playingPattern)
+        for (auto& vc : voices)
+            if (vc.active && vc.fromPattern && vc.slot >= 0
+                && (slots[(size_t) vc.slot].gate || slots[(size_t) vc.slot].loop))
+                vc.releasing = true;
+    seqIndex = 0;
+    if (playingPattern >= 0)
+        for (auto& e : patterns[(size_t) playingPattern].events) e.pass = -1;
+}
+
+bool Device::songNext()
+{
+    const int last = songLastStep();
+    if (last < 0) return false;
+    for (int i = songPos + 1; i <= last; ++i)
+        if (songStepTicks (i) > 0) { songEnter (i); return true; }
+    if (! songLoop) return false;
+    for (int i = 0; i <= last; ++i)
+        if (songStepTicks (i) > 0) { songEnter (i); return true; }
+    return false;
+}
+
+void Device::setSong (const std::vector<int>& steps)
+{
+    const juce::ScopedLock sl (lock);
+    songSteps.clear();
+    for (size_t i = 0; i < steps.size() && i < 4096; ++i)   // (export repeats the song: more than the arranger's 256)
+        songSteps.push_back (steps[i] >= 0 && steps[i] < kNumSlots ? steps[i] : -1);
+    if (songActive && songPos >= (int) songSteps.size()) stopPattern();
+}
+
+std::vector<int> Device::getSong() const
+{
+    const juce::ScopedLock sl (lock);
+    return songSteps;
+}
+
+bool Device::playSong (int fromStep)
+{
+    const juce::ScopedLock sl (lock);
+    if (! powered.load() || booting || mode != Mode::Normal) return false;
+    const int last = songLastStep();
+    if (last < 0) return false;
+    int start = -1;
+    for (int i = std::max (0, fromStep); i <= last && start < 0; ++i)
+        if (songStepTicks (i) > 0) start = i;
+    for (int i = 0; i <= last && start < 0; ++i)
+        if (songStepTicks (i) > 0) start = i;
+    stopPattern();
+    patternSelect = false;
+    songActive = true;
+    seqTick = 0;
+    seqPass = 0;
+    playingPattern = -1;
+    songEnter (start);
+    songPosUi.store (start);
+    songProgressUi.store (0.0f);
+    publish();
+    return true;
+}
+
+void Device::stopSong()
+{
+    const juce::ScopedLock sl (lock);
+    if (songActive) stopPattern();
+    songPosUi.store (-1);
+    publish();
+}
+
+void Device::setSongLoop (bool on)
+{
+    const juce::ScopedLock sl (lock);
+    songLoop = on;
+}
+
+bool Device::getSongLoop() const
+{
+    const juce::ScopedLock sl (lock);
+    return songLoop;
+}
+
+int Device::getSongStepBars (int step) const
+{
+    const juce::ScopedLock sl (lock);
+    return songStepTicks (step) / (4 * kPPQ);
+}
+
+double Device::getSongSeconds() const
+{
+    const juce::ScopedLock sl (lock);
+    const int last = songLastStep();
+    double ticks = 0;
+    for (int i = 0; i <= last; ++i) ticks += songStepTicks (i);
+    return ticks / kPPQ * 60.0 / std::max (1.0, patternBpm);
+}
+
+void Device::copyStateFrom (const Device& o)
+{
+    const juce::ScopedLock sl (lock);
+    const juce::ScopedLock sl2 (o.lock);
+    stopAllVoices();
+    stopPattern();
+    slots = o.slots;
+    patterns = o.patterns;
+    songSteps = o.songSteps;
+    songLoop = o.songLoop;
+    patternBpm = o.patternBpm;
+    for (int k = 0; k < kNumKnobs; ++k)
+    {
+        knobVal[k] = o.knobVal[k];
+        knobs[(size_t) k].store (o.knobVal[k]);
+    }
+    for (int i = 0; i < 3; ++i) fxKnob[i] = o.fxKnob[i];
+    fxType = o.fxType;
+    fxEnabled = o.fxEnabled;
+    mfxType = o.mfxType;
+    fxAll = o.fxAll;
+    extFx = o.extFx;
+    midiSync = 2;                  // offline: no MIDI clock
+    mode = Mode::Normal;
+    booting = false;
+    powered.store (true);
+    updateEffect();
 }
 
 void Device::seqTriggerEvent (const PatEvent& e)
@@ -1906,7 +2057,7 @@ void Device::seqAdvance()
 {
     const bool recording = mode == Mode::PatRecording;
     const bool counting = mode == Mode::PatCountIn;
-    const bool playing = playingPattern >= 0;
+    const bool playing = playingPattern >= 0 || songActive;
     if (! (recording || counting || playing || mode == Mode::PatRecStandby || mode == Mode::PatRecArmed)) return;
 
     const double tps = currentTempo() * kPPQ / 60.0 / sr * (playing && ! recording ? syncRate : 1.0);
@@ -1937,6 +2088,36 @@ void Device::seqAdvance()
         }
         else if (seqTick >= 4 * kPPQ)
             seqTick -= 4 * kPPQ;
+        return;
+    }
+
+    if (songActive && ! recording)
+    {
+        // song: at the end of a step the next pattern starts on the very same tick
+        auto firePattern = [&] (double upTo)
+        {
+            if (playingPattern < 0) return;
+            auto& sp = patterns[(size_t) playingPattern];
+            while (seqIndex < sp.events.size() && sp.events[seqIndex].tick <= upTo)
+                seqTriggerEvent (sp.events[seqIndex++]);
+        };
+        seqTick += tps;
+        firePattern (seqTick);
+        for (int guard = 0; songActive && guard < kMaxSongSteps * 2; ++guard)
+        {
+            const int len = songStepTicks (songPos);
+            if (seqTick < len) break;
+            seqTick -= len;
+            if (! songNext())
+            {
+                // end of the song: what is still sounding rings out
+                songActive = false;
+                playingPattern = -1;
+                seqTick = 0;
+                break;
+            }
+            firePattern (seqTick);
+        }
         return;
     }
 
@@ -2052,7 +2233,7 @@ void Device::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& m
     const double hostAbs = std::max (0.0, hostPpq) * kPPQ
                            + (double) outputLatency.load() / sr * std::max (40.0, hostBpm) / 60.0 * kPPQ;
     auto wrapTo = [] (double t, double len) { t = std::fmod (t, len); return t < 0 ? t + len : t; };
-    if (midiSync == 0 && mode == Mode::Normal)   // Aut: MIDI Start / Stop / Continue (not while recording)
+    if (midiSync == 0 && mode == Mode::Normal && ! songActive)   // Aut: MIDI Start / Stop / Continue (not while recording)
     {
         if (hostPlaying && ! hostWasPlaying)
         {
@@ -2068,7 +2249,7 @@ void Device::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& m
         if (! hostPlaying && hostWasPlaying && playingPattern >= 0)
             stopPattern();
     }
-    if (tempoSynced && playingPattern >= 0 && mode == Mode::Normal)
+    if (tempoSynced && playingPattern >= 0 && mode == Mode::Normal && ! songActive)
     {
         // phase lock to the clock ticks: the pattern can never drift away from the master.
         // Small tempo nudges; a real jump only when it is more than an eighth note off.
@@ -2108,7 +2289,7 @@ void Device::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& m
         FxContext ctx;
         ctx.sampleRate = sr;
         double tempo = 0;
-        if (playingPattern >= 0 || mode == Mode::PatRecording) tempo = currentTempo();
+        if (playingPattern >= 0 || songActive || mode == Mode::PatRecording) tempo = currentTempo();
         else
         {
             for (auto& v : voices)
@@ -2117,7 +2298,7 @@ void Device::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& m
             if (tempo <= 0) tempo = currentTempo();
         }
         ctx.tempo = tempo;
-        if (playingPattern >= 0 || mode == Mode::PatRecording)
+        if (playingPattern >= 0 || songActive || mode == Mode::PatRecording)
             ctx.barPhase = std::fmod (seqTick, 4.0 * kPPQ) / (4.0 * kPPQ);
         else
         {
@@ -2511,6 +2692,11 @@ void Device::computeLeds (std::array<Led, kNumBtns>& L)
 
 void Device::publish()
 {
+    songPosUi.store (songActive ? songPos : -1);
+    {
+        const int len = songActive ? songStepTicks (songPos) : 0;
+        songProgressUi.store (len > 0 ? (float) juce::jlimit (0.0, 1.0, seqTick / len) : 0.0f);
+    }
     std::array<Led, kNumBtns> L;
     computeLeds (L);
     sampleBankUi.store (sampleBank);
@@ -2659,6 +2845,12 @@ juce::ValueTree Device::saveInternal() const
     root.setProperty ("metro", metroLevel, nullptr);
     root.setProperty ("card", cardFolder.getFullPathName(), nullptr);
     for (int k = 0; k < kNumKnobs; ++k) root.setProperty ("knob" + juce::String (k), knobVal[k], nullptr);
+    {
+        juce::StringArray song;
+        for (auto v : songSteps) song.add (juce::String (v));
+        root.setProperty ("song", song.joinIntoString (","), nullptr);
+        root.setProperty ("songLoop", songLoop, nullptr);
+    }
     for (int i = 0; i < 16; ++i)
     {
         juce::ValueTree s ("Sample");
@@ -2687,6 +2879,11 @@ void Device::loadInternal (const juce::ValueTree& root)
     extLevel = root.getProperty ("extLevel", 0.8);
     metroLevel = root.getProperty ("metro", 0.6);
     auto card = root.getProperty ("card").toString();
+    songSteps.clear();
+    for (auto& v : juce::StringArray::fromTokens (root.getProperty ("song").toString(), ",", ""))
+        if (v.trim().isNotEmpty() && songSteps.size() < (size_t) kMaxSongSteps)
+            songSteps.push_back (juce::jlimit (-1, kNumSlots - 1, v.trim().getIntValue()));
+    songLoop = root.getProperty ("songLoop", false);
     for (int k = 0; k < kNumKnobs; ++k)
     {
         float v = root.getProperty ("knob" + juce::String (k), knobVal[k]);

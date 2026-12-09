@@ -25,6 +25,7 @@ enum MenuIds
     idSaveSample,
     idClearRecent,
     idMidiLearn,
+    idArranger,
     idScaleBase = 100,
     idHelp = 200,
     idAbout,
@@ -71,6 +72,7 @@ MainComponent::MainComponent()
             recentProjects.setMaxNumberOfItems (10);
             recentProjects.restoreFromString (xml->getStringAttribute ("recentProjects"));
             if (auto* mm = xml->getChildByName ("MIDIMAP")) mapper.fromTree (juce::ValueTree::fromXml (*mm));
+            if (auto* ex = xml->getChildByName ("EXPORT")) exportSettings = uz::ExportSettings::fromTree (juce::ValueTree::fromXml (*ex));
             const auto last = xml->getStringAttribute ("project");
             if (last.isNotEmpty() && juce::File::isAbsolutePath (last) && juce::File (last).existsAsFile())
                 currentProject = juce::File (last);
@@ -122,6 +124,7 @@ MainComponent::~MainComponent()
     mapper.onLearned = nullptr;
     midiWindow = nullptr;
     audioWindow = nullptr;
+    arrangerWindow = nullptr;
     for (auto& o : ledOuts)   // controller LEDs off on exit
         if (o.second != nullptr)
         {
@@ -167,6 +170,7 @@ void MainComponent::saveState()
     xml.setAttribute ("recentProjects", recentProjects.toString());
     xml.setAttribute ("project", currentProject.getFullPathName());
     if (auto mm = mapper.toTree().createXml()) xml.addChildElement (mm.release());
+    if (auto ex = exportSettings.toTree().createXml()) xml.addChildElement (ex.release());
     xml.writeTo (stateDir().getChildFile ("settings.xml"));
 }
 
@@ -394,6 +398,8 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
         item (idSaveAs, "Save project as...", "Ctrl+Shift+S");
         item (idSaveSample, juce::String::fromUTF8 ("Save as... (trenutni pad kao WAV)"), "Ctrl+E");
         m.addSeparator();
+        item (idArranger, juce::String::fromUTF8 ("Open arranger window... (pattern aranžer, Export song)"), "Ctrl+R");
+        m.addSeparator();
         item (idAudioSettings, "Audio settings...");
         item (idMidiSettings, juce::String::fromUTF8 ("MIDI settings... (kontroleri, MIDI Learn)"));
         m.addItem (idMidiLearn, "MIDI Learn", true, panel.isLearnMode());
@@ -460,6 +466,7 @@ void MainComponent::menuItemSelected (int id, int)
         case idAudioSettings: showAudioSettings(); break;
         case idMidiSettings: showMidiSettings(); break;
         case idMidiLearn: setLearnMode (! panel.isLearnMode()); break;
+        case idArranger: showArranger(); break;
         case idSrcCard: setInputSource (SourceCard); break;
         case idSrcPc: setInputSource (SourcePc); break;
         case idSrcBoth: setInputSource (SourceBoth); break;
@@ -495,6 +502,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
     if (c == 'o') { openProjectDialog(); return true; }
     if (c == 's') { if (mods.isShiftDown()) saveProjectAs(); else saveProject(); return true; }
     if (c == 'e') { saveSampleAs(); return true; }
+    if (c == 'r') { showArranger(); return true; }
     return false;
 }
 
@@ -563,6 +571,35 @@ void MainComponent::showMidiSettings()
         midiWindow->setVisible (true);
     }
     midiWindow->toFront (true);
+}
+
+void MainComponent::showArranger()
+{
+    if (arrangerWindow == nullptr)
+    {
+        arrangerWindow = std::make_unique<ArrangerWindow> (device, exportSettings);
+        arrangerWindow->onClose = [this]
+        {
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)]
+            {
+                if (safe == nullptr) return;
+                safe->arrangerWindow = nullptr;
+                safe->saveState();
+            });
+        };
+        arrangerWindow->onSettingsChanged = [this] { saveState(); };
+        // under the unit when there is room
+        const auto b = getScreenBounds();
+        auto area = b;
+        if (auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect (b)) area = d->userBounds.toNearestInt();
+        const int w = std::min (arrangerWindow->getWidth(), area.getWidth());
+        int x = juce::jlimit (area.getX(), std::max (area.getX(), area.getRight() - w), b.getCentreX() - w / 2);
+        int y = b.getBottom() + 8;
+        if (y + arrangerWindow->getHeight() > area.getBottom()) y = area.getBottom() - arrangerWindow->getHeight() - 8;
+        arrangerWindow->setBounds (x, y, w, arrangerWindow->getHeight());
+        arrangerWindow->setVisible (true);
+    }
+    arrangerWindow->toFront (true);
 }
 
 void MainComponent::setLearnMode (bool on)
@@ -817,6 +854,10 @@ void MainComponent::showHelp()
             "  Open / Open recent project / Save project (Ctrl+O, Ctrl+S):\n"
             "  projekt .uz303 = cijeli uređaj (banke A-D, patterni, kartica).\n"
             "  Save as... (Ctrl+E): trenutni pad kao WAV.\n\n"
+            "PATTERN ARANŽER (File > Open arranger window, Ctrl+R)\n"
+            "  Odaberi pattern (P1 = A-1 ... P32 = D-8), lijevi klik / povlačenje\n"
+            "  slaže korake, desni klik briše. Prazan korak = 1 takt tišine.\n"
+            "  PLAY / STOP (razmaknica), LOOP, Export song = WAV ili MP3.\n\n"
             "MIDI KONTROLERI (File > MIDI settings)\n"
             "  Profil se bira sam po imenu kontrolera (MPC Studio MK2, MPD26,\n"
             "  pad kontroleri 4x4 / 2x4) ili ručno. MIDI Learn: klikni kontrolu\n"

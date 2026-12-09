@@ -10,6 +10,8 @@
 #include "Engine/Device.h"
 #include "MidiMapping.h"
 #include "MidiSettingsWindow.h"
+#include "ArrangerWindow.h"
+#include "SongExport.h"
 #include "SystemAudioCapture.h"
 #include "UI/PanelComponent.h"
 
@@ -63,6 +65,7 @@ private:
     void enableAllMidiInputs();
     void showAudioSettings();
     void showMidiSettings();
+    void showArranger();
     void setLearnMode (bool on);
     void updateLedOutputs();
     void sendLedFeedback (bool force);
@@ -89,6 +92,8 @@ private:
     PanelComponent panel { device };
     uz::MidiMapper mapper { device };
     std::unique_ptr<MidiSettingsWindow> midiWindow;
+    std::unique_ptr<ArrangerWindow> arrangerWindow;
+    uz::ExportSettings exportSettings;
     std::unique_ptr<juce::DocumentWindow> audioWindow;
     std::map<juce::String, std::unique_ptr<juce::MidiOutput>> ledOuts;   // input port -> controller LEDs
     int timerTicks = 0;

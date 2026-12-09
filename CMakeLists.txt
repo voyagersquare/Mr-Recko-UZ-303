@@ -30,6 +30,36 @@ juce_add_gui_app(MrReckoUZ303
     NEEDS_WEB_BROWSER FALSE
     NEEDS_CURL FALSE)
 
+# LAME MP3 encoder (LGPL), built from the official 3.100 source release (song export to MP3)
+include(FetchContent)
+set(UZ_LAME_DIR "" CACHE PATH "Local LAME 3.100 source folder (otherwise it is downloaded)")
+if(UZ_LAME_DIR)
+    set(lame_SOURCE_DIR "${UZ_LAME_DIR}")
+else()
+    FetchContent_Declare(lame
+        URL https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz
+            https://deb.debian.org/debian/pool/main/l/lame/lame_3.100.orig.tar.gz
+        URL_HASH SHA256=ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+    FetchContent_MakeAvailable(lame)
+endif()
+set(UZ_LAME_SOURCES)
+foreach(f bitstream encoder fft gain_analysis id3tag lame newmdct presets psymodel quantize quantize_pvt
+          reservoir set_get tables takehiro util vbrquantize VbrTag version)
+    list(APPEND UZ_LAME_SOURCES "${lame_SOURCE_DIR}/libmp3lame/${f}.c")
+endforeach()
+add_library(uz_lame STATIC ${UZ_LAME_SOURCES})
+target_include_directories(uz_lame
+    PUBLIC "${lame_SOURCE_DIR}/include"
+    PRIVATE "${lame_SOURCE_DIR}/libmp3lame" "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/lame")
+target_compile_definitions(uz_lame PRIVATE HAVE_CONFIG_H _CRT_SECURE_NO_WARNINGS)
+set_target_properties(uz_lame PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(MSVC)
+    target_compile_options(uz_lame PRIVATE /W0)
+else()
+    target_compile_options(uz_lame PRIVATE -w)
+endif()
+
 juce_add_binary_data(UZ303Assets
     SOURCES
         Resources/panel_off.png
@@ -43,6 +73,8 @@ target_sources(MrReckoUZ303
         Source/App/MainComponent.cpp
         Source/App/MidiMapping.cpp
         Source/App/MidiSettingsWindow.cpp
+        Source/App/SongExport.cpp
+        Source/App/ArrangerWindow.cpp
         Source/App/SystemAudioCapture.cpp
         Source/UI/PanelComponent.cpp
         Source/UI/SevenSegment.cpp
@@ -81,6 +113,7 @@ endif()
 target_link_libraries(MrReckoUZ303
     PRIVATE
         UZ303Assets
+        uz_lame
         juce::juce_audio_utils
         juce::juce_audio_devices
         juce::juce_audio_formats
@@ -96,11 +129,12 @@ if(UZ_BUILD_TESTS)
     target_sources(UZ303EngineTest PRIVATE
         Tests/EngineTest.cpp
         Source/App/MidiMapping.cpp
+        Source/App/SongExport.cpp
         Source/Engine/Device.cpp
         Source/Engine/Effects.cpp
         Source/Engine/FactoryContent.cpp)
     target_include_directories(UZ303EngineTest PRIVATE Source)
-    target_compile_definitions(UZ303EngineTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
-    target_link_libraries(UZ303EngineTest PRIVATE juce::juce_audio_basics juce::juce_audio_formats juce::juce_core juce::juce_data_structures
+    target_compile_definitions(UZ303EngineTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_MP3AUDIOFORMAT=1)
+    target_link_libraries(UZ303EngineTest PRIVATE uz_lame juce::juce_audio_basics juce::juce_audio_formats juce::juce_core juce::juce_data_structures
         PUBLIC juce::juce_recommended_config_flags)
 endif()

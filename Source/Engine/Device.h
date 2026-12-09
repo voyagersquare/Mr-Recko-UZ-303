@@ -151,6 +151,23 @@ public:
     void setOutputLatency (int samples) { outputLatency.store (std::max (0, samples)); }
     // MARK snaps the Start Point to the attack of a hit and the End Point to just before the next one
     void setMarkSnap (bool on) { markSnap.store (on); }
+
+    // ---- song (pattern arranger): patterns played one after another, seamlessly ----
+    // steps: pattern index 0..31 (P1 = A-1 ... P32 = D-8), -1 = empty step (one bar of rest)
+    static constexpr int kMaxSongSteps = 256;
+    void setSong (const std::vector<int>& steps);
+    std::vector<int> getSong() const;
+    bool playSong (int fromStep = 0);      // false: nothing to play / unit busy
+    void stopSong();                       // = PATTERN STOP
+    void setSongLoop (bool on);
+    bool getSongLoop() const;
+    bool isSongPlaying() const { return songPosUi.load() >= 0; }
+    int getSongStep() const { return songPosUi.load(); }        // -1 = not playing
+    float getSongStepProgress() const { return songProgressUi.load(); }
+    int getSongStepBars (int step) const;                       // bars a step lasts (0 = skipped)
+    double getSongSeconds() const;                              // one pass at the current tempo
+    // offline rendering (song export): copy samples, patterns, song, tempo, knobs and effect
+    void copyStateFrom (const Device& other);
     bool getMarkSnap() const { return markSnap.load(); }
 
 private:
@@ -349,6 +366,17 @@ private:
     int erasingTarget = -1;
     std::array<bool, 33> recHeld {};
     int specifiedPattern = -1;    // REMAIN + pad (MIDI sync)
+
+    // song
+    std::vector<int> songSteps;
+    bool songActive = false, songLoop = false;
+    int songPos = 0;
+    std::atomic<int> songPosUi { -1 };
+    std::atomic<float> songProgressUi { 0.0f };
+    int songStepTicks (int step) const;
+    int songLastStep() const;
+    void songEnter (int step);
+    bool songNext();
     int lastPattern = 0;          // last pattern played (MIDI Start without a specified pattern)
     bool hostWasPlaying = false;
     bool tempoSynced = false;      // pattern tempo follows MIDI clock / host
