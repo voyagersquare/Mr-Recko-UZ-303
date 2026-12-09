@@ -41,13 +41,18 @@ marka je **RECKO**, model **UZ-303**, a uređaj se zove **Mr.Recko**.
 Nazivi parametara na zaslonu prate priručnik (npr. `t32…t1` za vrijeme delaya, `P01–P16` za slicer uzorke,
 imena nota za kromatski pitch).
 
-## Preuzimanje i pokretanje (Windows)
+## Preuzimanje i instalacija (Windows 10 / 11)
 
 1. Na GitHubu otvori **Actions → Windows build**, zadnje uspješno pokretanje, i preuzmi artefakt
-   **Mr-Recko-UZ-303-Windows-x64** (ZIP).
-2. Raspakiraj i pokreni **`Mr Recko UZ-303.exe`** (64-bitni Windows 10/11; ništa se ne instalira).
-   Ako se pojavi SmartScreen upozorenje („nepoznati izdavač”): *Više informacija → Svejedno pokreni*.
-3. U izborniku **Uređaj → Audio i MIDI postavke…** odaberi zvučnu karticu (izlaz, ulaz za samplanje) i MIDI ulaze.
+   **Mr-Recko-UZ-303-Setup-Windows-x64** (ZIP s instalerom `MrReckoUZ303-Setup-1.0.0.exe`).
+2. Pokreni instaler: bira se instalacija za sve korisnike (Program Files, traži administratora) ili samo za
+   tebe, ikona na radnoj površini, otvaranje `.uz303` projekata dvoklikom; program se dodaje u Start meni,
+   a uklanja se kroz *Postavke → Aplikacije*. Interna memorija, kartica i postavke ostaju sačuvane i nakon
+   deinstalacije (`%APPDATA%\Mr Recko UZ-303`).
+   Instaler nije digitalno potpisan, pa SmartScreen može upozoriti („nepoznati izdavač”):
+   *Više informacija → Svejedno pokreni*.
+   (Bez instalacije: artefakt **Mr-Recko-UZ-303-Windows-x64** sadrži samo `Mr Recko UZ-303.exe`.)
+3. **File → Audio settings…** – zvučna kartica (izlaz, ulaz za samplanje); **File → MIDI settings…** – MIDI ulazi i kontroleri.
    Za najmanje kašnjenje odaberi **ASIO** (ako tvoja zvučna kartica ima ASIO driver, ili npr. ASIO4ALL),
    inače „Windows Audio” (WASAPI) s najmanjim bufferom koji radi bez pucketanja.
 
@@ -66,7 +71,10 @@ pušta ponovno na izlaz (ionako ga već čuješ).
 
 Izbornik:
 
-* **Uređaj** – audio/MIDI postavke, ulaz za sempliranje (zvučna kartica / zvuk s računala), uvoz WAV/AIFF datoteka na padove trenutne banke, mapa memorijske kartice, POWER, izlaz
+* **File** – *Open…* (Ctrl+O) i *Open recent project* (projekti `.uz303`), *Save project* (Ctrl+S),
+  *Save project as…* (Ctrl+Shift+S), *Save as…* (Ctrl+E: trenutni pad kao 24-bitni WAV, od Start do End točke),
+  *Audio settings…*, *MIDI settings…*, *MIDI Learn*, Izlaz
+* **Uređaj** – ulaz za sempliranje (zvučna kartica / zvuk s računala), MARK poravnanje, uvoz WAV/AIFF datoteka na padove trenutne banke, mapa memorijske kartice, POWER, izlaz
 * **Prikaz** – veličina prozora (50–150 %); prozor se može i razvlačiti mišem
 * **Pomoć** – kratke upute
 
@@ -130,6 +138,46 @@ Uz `REVERSE` prvi pritisak postavlja kraj u sampleu (jer se svira unatrag).
 Pattern se fazno drži uz MIDI clock (ne „klizi” ni nakon dugo vremena ni nakon promjene tempa),
 a uz upaljen `TIME/BPM` displej pokazuje „---” dok tempo dolazi izvana.
 
+## Projekti
+
+Projekt (`.uz303`) sprema cijeli uređaj u jednu datoteku: banke A/B, banke C/D s kartice, sve patterne,
+backup područje kartice (Sample/Pattern Save setovi), efekte i postavke. Otvaranjem projekta njegova se kartica
+raspakira u vlastitu mapu (`%APPDATA%\Mr Recko UZ-303\Projects`), pa projekti nikad ne prepisuju jedan drugome
+banke C i D. Naslov prozora pokazuje otvoreni projekt; nakon instalacije projekt se otvara i dvoklikom.
+
+## MIDI kontroleri
+
+**File → MIDI settings…** pokazuje sve MIDI ulaze: uključi/isključi svaki ulaz, odaberi profil kontrolera
+(„Automatski” prepoznaje kontroler po imenu), vidi koliko je kontrola naučeno i obriši ih. Tamo se uključuje i
+dinamika padova (jačina udarca ide u zvuk i u snimljeni pattern).
+
+Ugrađeni profili:
+
+* **SP-303 original** – kao pravi uređaj: note 36–67 sviraju A-1 … D-8 (za klavijature i nepoznate kontrolere)
+* **Akai MPC Studio MK2** (port „Public”):
+  * padovi: gornja dva reda = padovi 1–4 i 5–8; donja dva reda = HOLD, EXT SOURCE, PATTERN SELECT, CANCEL /
+    LOOP, GATE, REVERSE, MARK
+  * PAD BANK A–D = BANK A–D, REC = REC, OVERDUB = RESAMPLE, STOP = CANCEL, PLAY = PATTERN SELECT, TAP TEMPO = TAP TEMPO,
+    ERASE = DEL, QUANTIZE = QUANTIZE, TRACK SEL = LENGTH, PROGRAM SEL = TIME/BPM, SAMPLE START = START/END/LEVEL,
+    SAMPLE END = MARK, NOTE REPEAT = HOLD, PAD MUTE = REMAIN, FULL LEVEL = GATE, 16 LEVEL = LOOP, SAMPLE SELECT = REVERSE,
+    TUNE = STEREO, BROWSE = LONG/LO-FI, MAIN = EXT SOURCE
+  * efekti: ZOOM = FILTER+DRIVE, UNDO = PITCH, COPY = DELAY, LOCATE = ISOLATOR, `<<` = VINYL SIM, `>>` = MFX
+  * `<` / `>` biraju gumb (displej: UoL, c1, c2, c3), **jog kotač** i **touch strip** ga okreću, `+` / `−` mali koraci,
+    SHIFT + jog = finije
+  * LED-ovi tipki i RGB padova prate stanje uređaja (padovi narančasto, funkcijski padovi plavo)
+* **Akai MPD26** i ostali **4×4 pad kontroleri** (MPD, MPC, Maschine, BeatStep, nanoPAD, Atom, Launchpad…, note 36–51):
+  gornja dva reda = padovi 1–4 / 5–8, treći red = BANK A–D, donji red = HOLD, EXT SOURCE, PATTERN SELECT, CANCEL;
+  ostale pad banke (note 52–67) idu na SP-303 mapu
+* **2×4 pad kontroleri** (MPK mini, LPD8, MiniLab, Oxygen, Launchkey…, note 36–43): gornji red = padovi 1–4, donji = 5–8
+
+**MIDI Learn** (za bilo koji kontroler, i za gumbe/fadere MPD26): *File → MIDI Learn* ili kvačica u MIDI postavkama →
+klikni tipku, pad ili gumb na panelu (označi se narančasto) → pritisni tipku/pad ili okreni gumb/fader na kontroleru.
+Naučeno se sprema po kontroleru i ima prednost pred profilom; beskonačni enkoderi se prepoznaju sami.
+
+> Napomena: MIDI tablica za MPC Studio MK2 je iz neslužbenog (reverse-engineered) izvora
+> ([bcrowe306/MPC-Studio-Mk2-Midi-Sysex-Charts](https://github.com/bcrowe306/MPC-Studio-Mk2-Midi-Sysex-Charts)),
+> a za MPD26 se pretpostavlja tvornički preset (padovi 36–51). Ako nešto ne odgovara, MIDI Learn to ispravlja.
+
 ## Izgradnja
 
 Potrebno: CMake ≥ 3.22, C++20 prevoditelj, JUCE 9 (preuzima se automatski).
@@ -152,9 +200,18 @@ ASIO: preuzmi Steinbergov ASIO SDK (https://www.steinberg.net/asiosdk) i dodaj
 `-DUZ_ASIO_SDK_DIR=C:/putanja/do/ASIOSDK` (mapa u kojoj je `common/iasiodrv.h`). Bez toga aplikacija radi s
 WASAPI/DirectSound. ASIO je zaštitni znak tvrtke Steinberg Media Technologies GmbH; SDK se ne nalazi u repozitoriju.
 
-Isti postupak (uključujući preuzimanje ASIO SDK-a) automatski izvodi `.github/workflows/windows.yml` na svakom pushu.
+Instaler: uz [Inno Setup 6](https://jrsoftware.org/isinfo.php), nakon Release izgradnje, iz mape repozitorija:
 
-Test enginea bez sučelja (samplanje, svi efekti, sekvencer, MIDI, spremanje stanja, uvoz WAV-a):
+```bash
+iscc /DAppVersion=1.0.0 installer/UZ303.iss
+```
+
+(rezultat je `dist-installer/MrReckoUZ303-Setup-1.0.0.exe`).
+
+Isti postupak (uključujući preuzimanje ASIO SDK-a i izradu instalera) automatski izvodi
+`.github/workflows/windows.yml` na svakom pushu.
+
+Test enginea bez sučelja (samplanje, svi efekti, sekvencer, MIDI, MIDI kontroleri, projekti, uvoz WAV-a):
 
 ```bash
 ./build/UZ303EngineTest_artefacts/Release/UZ303EngineTest
@@ -192,9 +249,12 @@ Source/Engine/Device.*        stroj stanja uređaja, glasovi, samplanje, sekvenc
 Source/Engine/Effects.*       26 efekata + formatiranje vrijednosti za zaslon
 Source/Engine/FactoryContent.* tvornički uzorci i demo pattern
 Source/App/Main.cpp           aplikacija i prozor
-Source/App/MainComponent.*    zvučna kartica, MIDI (note + clock), izbornik, spremanje stanja
+Source/App/MainComponent.*    zvučna kartica, MIDI (note + clock), izbornik, projekti, spremanje stanja
+Source/App/MidiMapping.*      profili MIDI kontrolera, MIDI Learn, LED-ovi kontrolera
+Source/App/MidiSettingsWindow.* prozor MIDI postavki
 Source/UI/PanelComponent.*    panel: renderi + živi LED-ovi, zaslon, potenciometri
 Source/UI/SevenSegment.*      3-znamenkasti crveni LED zaslon
 Tests/EngineTest.cpp          headless test
+installer/UZ303.iss           Windows instaler (Inno Setup 6)
 art/                          Inkscape + Blender pipeline
 ```

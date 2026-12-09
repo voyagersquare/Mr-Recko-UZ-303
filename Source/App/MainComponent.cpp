@@ -87,8 +87,16 @@ MainComponent::MainComponent()
     enableAllMidiInputs();
 
     // MIDI Learn: the panel picks the control, the next note / CC from a controller binds to it
-    panel.onLearnButton = [this] (Btn b) { mapper.startLearnButton (b); if (midiWindow) midiWindow->content().setLearnStatus ({}); };
-    panel.onLearnKnob = [this] (int k) { mapper.startLearnKnob (k); if (midiWindow) midiWindow->content().setLearnStatus ({}); };
+    panel.onLearnButton = [this] (Btn b)
+    {
+        mapper.startLearnButton (b);
+        if (midiWindow) midiWindow->content().setLearnStatus (juce::String::fromUTF8 ("Čekam kontroler za: ") + MidiMapper::targetName (b));
+    };
+    panel.onLearnKnob = [this] (int k)
+    {
+        mapper.startLearnKnob (k);
+        if (midiWindow) midiWindow->content().setLearnStatus (juce::String::fromUTF8 ("Čekam gumb / fader za: ") + MidiMapper::knobName (k));
+    };
     mapper.onLearned = [this] (const juce::String& msg)
     {
         juce::MessageManager::callAsync ([this, msg]
@@ -542,8 +550,14 @@ void MainComponent::showMidiSettings()
         midiWindow->content().onLearnModeChanged = [this] (bool on) { setLearnMode (on); };
         midiWindow->content().onChanged = [this] { updateLedOutputs(); saveState(); };
         midiWindow->content().setLearnActive (panel.isLearnMode());
+        // next to the unit when there is room, so the panel stays clickable for MIDI Learn
         const auto b = getScreenBounds();
-        midiWindow->setTopLeftPosition (std::max (0, b.getRight() - midiWindow->getWidth() - 20), b.getY() + 40);
+        auto area = b;
+        if (auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect (b)) area = d->userBounds.toNearestInt();
+        int x = b.getRight() + 8;
+        if (x + midiWindow->getWidth() > area.getRight()) x = b.getX() - midiWindow->getWidth() - 8;
+        if (x < area.getX()) x = area.getRight() - midiWindow->getWidth();
+        midiWindow->setTopLeftPosition (x, std::max (area.getY(), b.getY() + 40));
         midiWindow->setVisible (true);
     }
     midiWindow->toFront (true);
@@ -797,8 +811,17 @@ void MainComponent::showHelp()
             "  početak sjeda točno na napad udarca, a kraj točno ispred sljedećeg\n"
             "  udarca (traži se +-60 ms oko pritiska); inače na prolaz kroz nulu.\n"
             "  Fino podešavanje: START/END/LEVEL + CTRL 1 / CTRL 2 (Shift = finije).\n\n"
+            "FILE\n"
+            "  Open / Open recent project / Save project (Ctrl+O, Ctrl+S):\n"
+            "  projekt .uz303 = cijeli uređaj (banke A-D, patterni, kartica).\n"
+            "  Save as... (Ctrl+E): trenutni pad kao WAV.\n\n"
+            "MIDI KONTROLERI (File > MIDI settings)\n"
+            "  Profil se bira sam po imenu kontrolera (MPC Studio MK2, MPD26,\n"
+            "  pad kontroleri 4x4 / 2x4) ili ručno. MIDI Learn: klikni kontrolu\n"
+            "  na panelu, pa pritisni / okreni kontrolu na kontroleru.\n"
+            "  MPC Studio MK2: < > biraju gumb, jog kotač / touch strip ga okreću.\n\n"
             "MIDI\n"
-            "  Note 36-67 (kanal 1) sviraju padove.\n"
+            "  Note 36-67 (kanal 1) sviraju padove (profil SP-303 original).\n"
             "  MIDI Sync (drži TIME/BPM pri uključivanju, CTRL 1, TIME/BPM):\n"
             "  Aut = tempo po MIDI clocku, Start/Stop pokreću/zaustavljaju pattern\n"
             "        (odaberi ga s REMAIN + pad uz upaljen PATTERN SELECT);\n"

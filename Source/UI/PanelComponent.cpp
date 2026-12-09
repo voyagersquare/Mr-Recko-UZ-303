@@ -187,7 +187,7 @@ void PanelComponent::paint (juce::Graphics& g)
         const float sc = scale();
         g.setColour (juce::Colour (0xffffb020).withAlpha (0.85f));
         g.drawRect (getLocalBounds().toFloat().reduced (1.5f), 3.0f);
-        auto banner = getLocalBounds().toFloat().removeFromBottom (30.0f * std::max (0.6f, sc)).reduced (8.0f, 4.0f);
+        auto banner = getLocalBounds().toFloat().removeFromBottom (44.0f * std::max (0.6f, sc)).reduced (8.0f, 4.0f);
         g.setColour (juce::Colours::black.withAlpha (0.72f));
         g.fillRoundedRectangle (banner, 6.0f);
         g.setColour (juce::Colour (0xffffc040));

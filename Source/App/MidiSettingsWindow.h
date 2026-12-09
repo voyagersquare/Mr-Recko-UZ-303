@@ -41,7 +41,7 @@ private:
     std::vector<std::unique_ptr<Row>> rows;
     juce::String shownSignature;
 
-    juce::Label title, header, noDevices, hint, status;
+    juce::Label title, headIn, headProfile, headLearned, noDevices, hint, status;
     juce::ToggleButton learn, velocity;
     juce::Viewport viewport;
     juce::Component list;

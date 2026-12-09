@@ -14,11 +14,16 @@ MidiSettingsComponent::MidiSettingsComponent (juce::AudioDeviceManager& d, uz::M
     title.setColour (juce::Label::textColourId, text);
     addAndMakeVisible (title);
 
-    header.setText (juce::String::fromUTF8 ("Uključen  /  MIDI ulaz                                       Profil kontrolera                         Naučeno"),
-                    juce::dontSendNotification);
-    header.setFont (juce::FontOptions (12.5f));
-    header.setColour (juce::Label::textColourId, dim);
-    addAndMakeVisible (header);
+    auto head = [this] (juce::Label& l, const juce::String& t)
+    {
+        l.setText (t, juce::dontSendNotification);
+        l.setFont (juce::FontOptions (12.5f));
+        l.setColour (juce::Label::textColourId, dim);
+        addAndMakeVisible (l);
+    };
+    head (headIn, juce::String::fromUTF8 ("Uključen / MIDI ulaz"));
+    head (headProfile, "Profil kontrolera");
+    head (headLearned, juce::String::fromUTF8 ("Naučeno"));
 
     noDevices.setText (juce::String::fromUTF8 ("Nije pronađen nijedan MIDI ulaz. Spoji kontroler - pojavit će se ovdje sam od sebe."),
                        juce::dontSendNotification);
@@ -82,7 +87,14 @@ void MidiSettingsComponent::resized()
     auto r = getLocalBounds().reduced (14);
     title.setBounds (r.removeFromTop (26));
     r.removeFromTop (4);
-    header.setBounds (r.removeFromTop (18));
+    {
+        // same columns as the rows below
+        auto h = r.removeFromTop (18).reduced (6, 0);
+        headIn.setBounds (h.removeFromLeft (270));
+        h.removeFromRight (126);
+        headLearned.setBounds (h.removeFromRight (62));
+        headProfile.setBounds (h);
+    }
     auto bottom = r.removeFromBottom (128);
     viewport.setBounds (r);
 
@@ -104,7 +116,7 @@ void MidiSettingsComponent::resized()
         row->enabled->setBounds (rr.removeFromLeft (270));
         row->clear->setBounds (rr.removeFromRight (120));
         rr.removeFromRight (6);
-        row->learned->setBounds (rr.removeFromRight (40));
+        row->learned->setBounds (rr.removeFromRight (56));
         rr.removeFromRight (6);
         row->profile->setBounds (rr);
         y += rowH;

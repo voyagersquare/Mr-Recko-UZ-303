@@ -77,3 +77,28 @@ jobs:
           name: Mr-Recko-UZ-303-Windows-x64
           path: dist
           if-no-files-found: error
+
+      # Windows 10 / 11 installer (Inno Setup 6)
+      - name: Installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          # Croatian wizard texts (unofficial Inno Setup translation); English if unavailable
+          try {
+            Invoke-WebRequest -UseBasicParsing -OutFile installer/Croatian.isl `
+              -Uri "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/Unofficial/Croatian.isl"
+          } catch { Write-Host "::warning::Croatian installer texts not available - English only" }
+          $version = (Select-String -Path CMakeLists.txt -Pattern 'project\(MR_RECKO_UZ303 VERSION ([0-9.]+)\)').Matches[0].Groups[1].Value
+          & $iscc "/DAppVersion=$version" installer/UZ303.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem dist-installer
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mr-Recko-UZ-303-Setup-Windows-x64
+          path: dist-installer/*.exe
+          if-no-files-found: error

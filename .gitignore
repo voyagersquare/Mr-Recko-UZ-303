@@ -3,3 +3,5 @@ art/build/
 art/__pycache__/
 *.blend1
 .DS_Store
+dist-installer/
+installer/Croatian.isl
